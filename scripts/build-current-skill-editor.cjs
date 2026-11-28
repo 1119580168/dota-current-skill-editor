@@ -5,7 +5,6 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { inside, noLinks } = require("../src/backend/files.cjs");
-const { BUNDLED } = require("../src/current-skill-editor/skill-particles.cjs");
 
 const PROJECT = path.resolve(__dirname, "..");
 const BUILD = 6944;
@@ -126,29 +125,27 @@ async function main() {
     });
     console.log(`Compiled ${path.basename(relative)} (${bytes.length} bytes)`);
   }
-  for (const particleRelative of ["particles/chronicle/current_color_preview.vpcf", ...BUNDLED]) {
-    const particleSource = inside(PROJECT, "tools/current-ability/particles/" + particleRelative.slice("particles/chronicle/".length));
-    const particleStage = inside(build, "content/dota/" + particleRelative);
-    await noLinks(particleSource);
-    await noLinks(particleStage);
-    await fs.mkdir(path.dirname(particleStage), { recursive: true });
-    await fs.copyFile(particleSource, particleStage);
-    const particleResult = spawnSync(compiler, ["-nop4", "-f", "-game", game,
-      "-contentroot", inside(build, "content"), "-outroot", inside(build, "game"), "-i", particleStage],
-      { cwd: path.dirname(compiler), encoding: "utf8", timeout: 30000, maxBuffer: 8 * 1024 ** 2, windowsHide: true });
-    if (particleResult.error || particleResult.status !== 0)
-      throw Error(particleResult.error?.message || particleResult.stdout + particleResult.stderr);
-    const particleCompiled = inside(build, "game/dota/" + particleRelative + "_c");
-    await noLinks(particleCompiled);
-    const particleBytes = await fs.readFile(particleCompiled);
-    if (particleBytes.length < 16 || particleBytes.readUInt16LE(4) !== 12) throw Error("Invalid compiled particle: " + particleRelative);
-    const particleOutput = inside(payload, particleRelative + "_c");
-    await noLinks(particleOutput);
-    await fs.mkdir(path.dirname(particleOutput), { recursive: true });
-    await fs.writeFile(particleOutput, particleBytes);
-    files.push({ source: particleRelative + "_c", target: "game/dota/" + particleRelative + "_c", sha256: hash(particleBytes) });
-    console.log(`Compiled ${particleRelative} (${particleBytes.length} bytes)`);
-  }
+  const particleRelative = "particles/chronicle/current_color_preview.vpcf";
+  const particleSource = inside(PROJECT, "tools/current-ability/particles/current_color_preview.vpcf");
+  const particleStage = inside(build, "content/dota/" + particleRelative);
+  await noLinks(particleSource);
+  await noLinks(particleStage);
+  await fs.mkdir(path.dirname(particleStage), { recursive: true });
+  await fs.copyFile(particleSource, particleStage);
+  const particleResult = spawnSync(compiler, ["-nop4", "-f", "-game", game,
+    "-contentroot", inside(build, "content"), "-outroot", inside(build, "game"), "-i", particleStage],
+    { cwd: path.dirname(compiler), encoding: "utf8", timeout: 30000, maxBuffer: 8 * 1024 ** 2, windowsHide: true });
+  if (particleResult.error || particleResult.status !== 0)
+    throw Error(particleResult.error?.message || particleResult.stdout + particleResult.stderr);
+  const particleCompiled = inside(build, "game/dota/" + particleRelative + "_c");
+  await noLinks(particleCompiled);
+  const particleBytes = await fs.readFile(particleCompiled);
+  if (particleBytes.length < 16 || particleBytes.readUInt16LE(4) !== 12) throw Error("Invalid compiled preview particle");
+  const particleOutput = inside(payload, particleRelative + "_c");
+  await noLinks(particleOutput);
+  await fs.mkdir(path.dirname(particleOutput), { recursive: true });
+  await fs.writeFile(particleOutput, particleBytes);
+  files.push({ source: particleRelative + "_c", target: "game/dota/" + particleRelative + "_c", sha256: hash(particleBytes) });
   for (const hook of ["current_color_precache_v1.lua", "modifier_current_skill_color_listener.lua", "current_skill_values_v1.lua", "modifier_current_skill_values.lua"]) {
     const hookSource = inside(PROJECT, "tools/current-ability/" + hook);
     await noLinks(hookSource);
@@ -158,6 +155,7 @@ async function main() {
     await fs.writeFile(hookOutput, hookBytes);
     files.push({ source: hook, target: "game/dota/scripts/vscripts/" + hook, sha256: hash(hookBytes) });
   }
+  console.log("Compiled original color preview particle (" + particleBytes.length + " bytes)");
   await fs.mkdir(payload, { recursive: true });
   const outputLua = inside(payload, lua);
   await noLinks(outputLua);

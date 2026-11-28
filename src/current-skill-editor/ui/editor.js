@@ -163,7 +163,7 @@ function renderColor() {
   $("color-skill-toggle").disabled = !supported || colorBusy || !(skills?.available || skills?.enabled);
   $("color-skill-toggle").textContent = skills?.enabled ? "关闭技能调色" : "开启技能调色";
   $("color-skill-status").textContent = !visualState?.supported ? "仅官方英雄试玩"
-    : !skills?.pack ? "请重新准备技能调色资源"
+    : !skills?.pack ? "未准备 OMG15 技能粒子资源"
     : !skills.available ? "当前英雄没有支持调色的技能"
     : skills.enabled && skills.warmup !== "ready" ? "正在预载技能粒子…" : skills.names || "施放技能查看颜色";
   if (!colorEditing && visualState?.palette && !colorBusy) setColorDraft(visualState.palette, false);

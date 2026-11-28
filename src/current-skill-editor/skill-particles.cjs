@@ -1,7 +1,4 @@
-const BUNDLED = ["fury", "ward", "ward_burst", "bladeform", "omni_hit", "omni_trail", "storm"]
-  .map((name) => `particles/chronicle/skill_color/${name}.vpcf`);
-
-// Paths for optional user-provided OMG15 assets.
+// This manifest names local OMG15 assets. The standalone release contains none of their bytes.
 const DIRECTORY = "particles/omg/native_skill_vfx/juggernaut";
 const STORM = "particles/omg/storm_spirit/ball_lightning_adaptive";
 const LEGACY_ROOTS = ["juggernaut_blade_fury", "juggernaut_healing_ward", "juggernaut_healing_ward_eruption"];
@@ -32,4 +29,4 @@ const target = (name) => `game/dota/${name}.vpcf_c`;
 const TARGETS = PATHS.map(target);
 const LEGACY_TARGETS = LEGACY.map(target);
 const MARKER = "game/dota/scripts/npc/current_skill_particles_v1.txt";
-module.exports = { BUNDLED, ROOTS, PATHS, TARGETS, LEGACY_TARGETS, MARKER };
+module.exports = { ROOTS, PATHS, TARGETS, LEGACY_TARGETS, MARKER };
