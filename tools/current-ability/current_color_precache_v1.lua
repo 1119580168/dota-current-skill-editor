@@ -3,6 +3,9 @@
 function Precache(context)
     if context == nil then error("Current color preview requires an engine precache context") end
     PrecacheResource("particle", "particles/chronicle/current_color_preview.vpcf", context)
+    for _, name in ipairs({ "fury", "ward", "ward_burst", "bladeform", "omni_hit", "omni_trail", "storm" }) do
+        PrecacheResource("particle", "particles/chronicle/skill_color/" .. name .. ".vpcf", context)
+    end
     local pack = LoadKeyValues("scripts/npc/current_skill_particles_v1.txt")
     pack = pack and (pack.CurrentSkillParticles or pack)
     if not pack or tonumber(pack.Juggernaut) ~= 1 then return end

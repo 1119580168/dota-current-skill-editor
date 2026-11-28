@@ -11,7 +11,7 @@
     {
       "source": "panorama/scripts/custom_game/current_ability_editor.vjs_c",
       "target": "game/dota/panorama/scripts/custom_game/current_ability_editor.vjs_c",
-      "sha256": "3ccbfa789e348cf5bfdada509c32f962df5ffa9503c16e0468369d9187237a67"
+      "sha256": "31b4e040981a23e231c92552f94acd65b9485a9f73f9fe71d334e4ac4451e0c7"
     },
     {
       "source": "panorama/styles/custom_game/current_ability_editor.vcss_c",
@@ -24,14 +24,49 @@
       "sha256": "3184567dc774ac65770418988b94354207f065de5ad439a9d9fb973b0f5dcfc2"
     },
     {
+      "source": "particles/chronicle/skill_color/bladeform.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/bladeform.vpcf_c",
+      "sha256": "99fb1c2d0085164bde1b3ddcae24bdd42201da40da7102e9807934b1da8a2657"
+    },
+    {
+      "source": "particles/chronicle/skill_color/fury.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/fury.vpcf_c",
+      "sha256": "78adef1f22a73fa11ace3ae393788b3dff24c60ead97f3b078c78097ee270bec"
+    },
+    {
+      "source": "particles/chronicle/skill_color/omni_hit.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/omni_hit.vpcf_c",
+      "sha256": "3c03646a7d0cd92cc002289682e6cc032a84aef02a369fbd4b8d9af932cb9fe6"
+    },
+    {
+      "source": "particles/chronicle/skill_color/omni_trail.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/omni_trail.vpcf_c",
+      "sha256": "b8c2dde09f5152931d7664c18c59d431eb34ef1c23865587f40b6966632ab98f"
+    },
+    {
+      "source": "particles/chronicle/skill_color/storm.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/storm.vpcf_c",
+      "sha256": "3a1ee6a1e87c9e4e06b0c958ddf79dc7b979a13a32bff0187a53d7848aa6b869"
+    },
+    {
+      "source": "particles/chronicle/skill_color/ward_burst.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/ward_burst.vpcf_c",
+      "sha256": "24de8335e6d5178ea96ce7e2b7574660e180b0e1d5c83e553602ac34e3057358"
+    },
+    {
+      "source": "particles/chronicle/skill_color/ward.vpcf_c",
+      "target": "game/dota/particles/chronicle/skill_color/ward.vpcf_c",
+      "sha256": "7a061ae3894a87ffb70507462de76142ea8d6254dcfeb415c84f52281018d5bf"
+    },
+    {
       "source": "current_color_precache_v1.lua",
       "target": "game/dota/scripts/vscripts/current_color_precache_v1.lua",
-      "sha256": "1a6e9683210efbfa0f462f3665f9728a1713c86fbd7d2782c93ead19e151e27a"
+      "sha256": "318a8a09e66c1e2ee54ceae0111fed9490a209c505e55bd368be8dad9f6d98d2"
     },
     {
       "source": "current_skill_editor_v1.lua",
       "target": "game/dota/scripts/vscripts/current_skill_editor_v1.lua",
-      "sha256": "5dea8763e899a7d09c80414b2bb0145b349a96b4120a2910bd52891515c44876"
+      "sha256": "ffa99056c1a3657bb885ba308fc0ccf609148714d2a7fef79179663d50a47d71"
     },
     {
       "source": "current_skill_values_v1.lua",

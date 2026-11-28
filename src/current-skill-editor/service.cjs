@@ -19,6 +19,7 @@ const TARGETS = Object.freeze([
   "game/dota/panorama/scripts/custom_game/current_ability_editor.vjs_c",
   "game/dota/panorama/styles/custom_game/current_ability_editor.vcss_c",
   "game/dota/particles/chronicle/current_color_preview.vpcf_c",
+  ...skillParticles.BUNDLED.map((source) => `game/dota/${source}_c`),
   "game/dota/scripts/vscripts/current_color_precache_v1.lua",
   "game/dota/scripts/vscripts/modifier_current_skill_color_listener.lua",
   "game/dota/scripts/vscripts/current_skill_values_v1.lua",

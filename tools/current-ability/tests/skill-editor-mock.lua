@@ -934,116 +934,134 @@ e = fixture()
 expect(e.module.HandleRequest(42, { action = "visual", requestId = "color-ui", PlayerID = 99, op = "tint", target = "hero", r = 12, g = 34, b = 56 }), "native event identity metadata is ignored after source authorization")
 equal(e.hero.color.x, 12, "authorized UI tint is read back")
 expect(not e.module.HandleRequest(84, { action = "visual", requestId = "color-foreign", PlayerID = 3, op = "reset" }), "forged payload cannot reset another source")
-e = fixture({ skillPack = true })
-e.hero.slots[1] = e.makeAbility("juggernaut_blade_fury", 1, 4)
-e.hero.slots[2] = e.makeAbility("juggernaut_healing_ward", 2, 4)
-function e.hero:HasModifier(name) return name == "modifier_juggernaut_blade_fury" and e.spin == true end
-e.ward = e.makeHero("npc_dota_juggernaut_healing_ward")
-function e.ward:GetOwner() return e.wardOwner end
-function e.ward:IsAlive() return e.wardAlive ~= false end
-local created, released, latest = {}, {}, {}
-ParticleManager.CreateParticle = function(_, particle, attach, owner)
-    table.insert(created, { particle = particle, owner = owner })
-    return #created
+for _, localPack in ipairs({ true, false }) do
+    e = fixture({ skillPack = localPack })
+    e.hero.slots[1] = e.makeAbility("juggernaut_blade_fury", 1, 4)
+    e.hero.slots[2] = e.makeAbility("juggernaut_healing_ward", 2, 4)
+    function e.hero:HasModifier(name) return name == "modifier_juggernaut_blade_fury" and e.spin == true end
+    e.ward = e.makeHero("npc_dota_juggernaut_healing_ward")
+    function e.ward:GetOwner() return e.wardOwner end
+    function e.ward:IsAlive() return e.wardAlive ~= false end
+    local created, released, latest = {}, {}, {}
+    ParticleManager.CreateParticle = function(_, particle, attach, owner)
+        table.insert(created, { particle = particle, owner = owner })
+        return #created
+    end
+    ParticleManager.SetParticleControl = function(_, id, cp, rgb) latest[cp] = rgb end
+    ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
+    expect(e.module.Visual({ op = "skills_on" }), "supported native skill color enables")
+    local colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
+    colorTick()
+    equal(#created, 0, "enabling does not spawn model preview or skill visuals")
+    e.spin = true
+    colorTick()
+    local expectedFury = localPack and "juggernaut_blade_fury%.vpcf$" or "chronicle/skill_color/fury%.vpcf$"
+    expect(created[1].particle:match(expectedFury), "real modifier starts the expected fury overlay")
+    equal(latest[5].x, 260, "fury supplies radius control point")
+    expect(e.module.Visual({ op = "color", r = 230, g = 45, b = 240 }), "live session can change color")
+    equal(latest[localPack and 56 or 60].x, 230, "active fury RGB is updated")
+    if not localPack then
+        expect(created[1].particle:find("chronicle/skill_color/", 1, true), "no local pack is needed for fury")
+    end
+    e.spin = false
+    colorTick()
+    expect(released[1], "fury is released after real modifier ends")
+    e.wardOwner = e.remote
+    e.onSpawn({ entindex = 51 })
+    colorTick()
+    equal(#created, 1, "foreign ward creates no particles")
+    e.wardOwner = e.hero
+    colorTick()
+    equal(#created, 3, "owned ward attaches ambient and eruption")
+    equal(created[2].owner, e.ward, "ambient follows ward rather than hero")
+    equal(created[3].owner, nil, "eruption is world anchored")
+    if not localPack then
+        expect(created[2].particle:match("chronicle/skill_color/ward%.vpcf$"), "bundled ward glow is used")
+        expect(created[3].particle:match("chronicle/skill_color/ward_burst%.vpcf$"), "bundled ward burst is used")
+    end
+    e.wardAlive = false
+    colorTick()
+    expect(released[2] and released[3], "ward removal releases both effects")
+    expect(e.module.Visual({ op = "skills_off" }), "skill color can be disabled")
+    equal(colorTick(), nil, "disabled color timer stops")
+    e:originalIntact()
 end
-ParticleManager.SetParticleControl = function(_, id, cp, rgb) latest[cp] = rgb end
-ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
-expect(e.module.Visual({ op = "skills_on" }), "supported native skill color enables")
-local colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
-colorTick()
-equal(#created, 0, "enabling does not spawn model preview or skill visuals")
-e.spin = true
-colorTick()
-expect(created[1].particle:match("juggernaut_blade_fury%.vpcf$"), "real modifier starts fury overlay")
-equal(latest[5].x, 260, "fury supplies radius control point")
-expect(e.module.Visual({ op = "color", r = 230, g = 45, b = 240 }), "live session can change color")
-equal(latest[56].x, 230, "active fury RGB is updated")
-e.spin = false
-colorTick()
-expect(released[1], "fury is released after real modifier ends")
-e.wardOwner = e.remote
-e.onSpawn({ entindex = 51 })
-colorTick()
-equal(#created, 1, "foreign ward creates no particles")
-e.wardOwner = e.hero
-colorTick()
-equal(#created, 3, "owned ward attaches ambient and eruption")
-equal(created[2].owner, e.ward, "ambient follows ward rather than hero")
-equal(created[3].owner, nil, "eruption is world anchored")
-e.wardAlive = false
-colorTick()
-expect(released[2] and released[3], "ward removal releases both effects")
-expect(e.module.Visual({ op = "skills_off" }), "skill color can be disabled")
-equal(colorTick(), nil, "disabled color timer stops")
-e:originalIntact()
-e = fixture({ skillPack = true, extendedPack = true })
-local omni = e.makeAbility("juggernaut_omni_slash", 1)
-local swift = e.makeAbility("juggernaut_swift_slash", 2)
-e.hero.slots[1], e.hero.slots[2] = omni, swift
-e.hero.slots[3] = e.makeAbility("juggernaut_bladeform", 3)
-e.hero.slots[4] = e.makeAbility("storm_spirit_ball_lightning", 4)
-local currentCast, lightning, stacks
-local blade = { IsNull = function() return false end, GetStackCount = function() return stacks end }
-function e.hero:FindModifierByName(name)
-    if name == "modifier_juggernaut_omnislash" then return currentCast end
-    if name == "modifier_juggernaut_bladeform" then return blade end
+for _, localPack in ipairs({ true, false }) do
+    e = fixture({ skillPack = localPack, extendedPack = localPack })
+    local omni = e.makeAbility("juggernaut_omni_slash", 1)
+    local swift = e.makeAbility("juggernaut_swift_slash", 2)
+    e.hero.slots[1], e.hero.slots[2] = omni, swift
+    e.hero.slots[3] = e.makeAbility("juggernaut_bladeform", 3)
+    e.hero.slots[4] = e.makeAbility("storm_spirit_ball_lightning", 4)
+    local currentCast, lightning, stacks
+    local blade = { IsNull = function() return false end, GetStackCount = function() return stacks end }
+    function e.hero:FindModifierByName(name)
+        if name == "modifier_juggernaut_omnislash" then return currentCast end
+        if name == "modifier_juggernaut_bladeform" then return blade end
+    end
+    function e.hero:HasModifier(name) return name == "modifier_storm_spirit_ball_lightning" and lightning == true end
+    local listener = { IsNull = function(self) return self.destroyed == true end, Destroy = function(self) self.destroyed = true end }
+    function e.hero:AddNewModifier(_, _, name)
+        equal(name, "modifier_current_skill_color_listener", "attaches the editor's own attack listener")
+        return listener
+    end
+    _G.LinkLuaModifier = function(name, path)
+        equal(path, name .. ".lua", "registers the owned modifier script")
+    end
+    local function cast(source)
+        return { IsNull = function() return false end, GetName = function() return "modifier_juggernaut_omnislash" end,
+            GetAbility = function() return source end }
+    end
+    local enemy = e.makeHero("test_target")
+    created, released, latest = {}, {}, {}
+    ParticleManager.CreateParticle = function(_, particle, _, owner)
+        table.insert(created, { particle = particle, owner = owner, cp = {} })
+        return #created
+    end
+    ParticleManager.SetParticleControl = function(_, id, point, vector) created[id].cp[point] = vector end
+    ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
+    equal(e.module.Status().visual.skillColor.names, "剑心 / 无敌斩 / 球状闪电", "extended names follow actual abilities")
+    expect(e.module.Visual({ op = "skills_on" }), "extended skill color enables")
+    colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
+    colorTick()
+    currentCast = cast(swift)
+    e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+    equal(#created, 0, "shared Swift Slash modifier is excluded")
+    currentCast = cast(omni)
+    e.module.OnSkillColorOmniStart({ unit = e.hero, added_buff = currentCast })
+    e.hero.position = Vector(180, 0, 0)
+    e.module.OnSkillColorAttack({ attacker = enemy, target = e.hero })
+    equal(#created, 0, "foreign attacker cannot spawn Omni effects")
+    e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+    equal(#created, 2, "Omnislash produces impact and displaced trail")
+    equal(created[1].owner, enemy, "Omnislash impact follows the target")
+    if not localPack then
+        expect(created[1].particle:match("chronicle/skill_color/omni_hit%.vpcf$"), "bundled Omni impact")
+        expect(created[2].particle:match("chronicle/skill_color/omni_trail%.vpcf$"), "bundled Omni trail")
+    end
+    equal(created[2].cp[0].z, 64, "trail captures the elevated starting position")
+    equal(created[2].cp[1].x, 180, "trail ends at the cast jump position")
+    e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+    equal(#created, 3, "stationary slash produces impact only")
+    currentCast = nil
+    for _ = 1, 16 do colorTick() end
+    expect(released[1] and released[2] and released[3], "Omnislash effects expire")
+    stacks = 1
+    colorTick()
+    local expectedBladeform = localPack and "jugg_agility_boost%.vpcf$" or "chronicle/skill_color/bladeform%.vpcf$"
+    expect(created[4].particle:match(expectedBladeform), "positive Bladeform stacks create the overlay")
+    stacks, lightning = 0, true
+    colorTick()
+    expect(released[4], "zero Bladeform stacks release the overlay")
+    local expectedStorm = localPack and "ball_lightning_adaptive%.vpcf$" or "chronicle/skill_color/storm%.vpcf$"
+    expect(created[5].particle:match(expectedStorm), "Ball Lightning applies only while travelling")
+    expect(e.module.Visual({ op = "color", r = 200, g = 25, b = 155 }), "RGB updates live extended effects")
+    equal(created[5].cp[60].x, 200, "Ball Lightning uses its own RGB control points")
+    lightning = false
+    colorTick()
+    expect(released[5], "ending Ball Lightning releases the overlay")
+    expect(e.module.Visual({ op = "skills_off" }) and listener.destroyed, "switch off removes the attack listener")
 end
-function e.hero:HasModifier(name) return name == "modifier_storm_spirit_ball_lightning" and lightning == true end
-local listener = { IsNull = function(self) return self.destroyed == true end, Destroy = function(self) self.destroyed = true end }
-function e.hero:AddNewModifier(_, _, name)
-    equal(name, "modifier_current_skill_color_listener", "attaches the editor's own attack listener")
-    return listener
-end
-_G.LinkLuaModifier = function(name, path)
-    equal(path, name .. ".lua", "registers the owned modifier script")
-end
-local function cast(source)
-    return { IsNull = function() return false end, GetName = function() return "modifier_juggernaut_omnislash" end,
-        GetAbility = function() return source end }
-end
-local enemy = e.makeHero("test_target")
-created, released, latest = {}, {}, {}
-ParticleManager.CreateParticle = function(_, particle, _, owner)
-    table.insert(created, { particle = particle, owner = owner, cp = {} })
-    return #created
-end
-ParticleManager.SetParticleControl = function(_, id, point, vector) created[id].cp[point] = vector end
-ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
-equal(e.module.Status().visual.skillColor.names, "剑心 / 无敌斩 / 球状闪电", "extended names follow actual abilities")
-expect(e.module.Visual({ op = "skills_on" }), "extended skill color enables")
-colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
-colorTick()
-currentCast = cast(swift)
-e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
-equal(#created, 0, "shared Swift Slash modifier is excluded")
-currentCast = cast(omni)
-e.module.OnSkillColorOmniStart({ unit = e.hero, added_buff = currentCast })
-e.hero.position = Vector(180, 0, 0)
-e.module.OnSkillColorAttack({ attacker = enemy, target = e.hero })
-equal(#created, 0, "foreign attacker cannot spawn Omni effects")
-e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
-equal(#created, 2, "Omnislash produces impact and displaced trail")
-equal(created[1].owner, enemy, "Omnislash impact follows the target")
-equal(created[2].cp[0].z, 64, "trail captures the elevated starting position")
-equal(created[2].cp[1].x, 180, "trail ends at the cast jump position")
-e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
-equal(#created, 3, "stationary slash produces impact only")
-currentCast = nil
-for _ = 1, 16 do colorTick() end
-expect(released[1] and released[2] and released[3], "Omnislash effects expire")
-stacks = 1
-colorTick()
-expect(created[4].particle:match("jugg_agility_boost%.vpcf$"), "positive Bladeform stacks create the overlay")
-stacks, lightning = 0, true
-colorTick()
-expect(released[4], "zero Bladeform stacks release the overlay")
-expect(created[5].particle:match("ball_lightning_adaptive%.vpcf$"), "Ball Lightning applies only while travelling")
-expect(e.module.Visual({ op = "color", r = 200, g = 25, b = 155 }), "RGB updates live extended effects")
-equal(created[5].cp[60].x, 200, "Ball Lightning uses its own RGB control points")
-lightning = false
-colorTick()
-expect(released[5], "ending Ball Lightning releases the overlay")
-expect(e.module.Visual({ op = "skills_off" }) and listener.destroyed, "switch off removes the attack listener")
 local expandedSkills = { "faceless_void_time_walk", "faceless_void_time_dilation", "faceless_void_time_lock",
     "faceless_void_chronosphere", "lina_dragon_slave", "abaddon_borrowed_time" }
 e = fixture({ customizeKv = function(kv)

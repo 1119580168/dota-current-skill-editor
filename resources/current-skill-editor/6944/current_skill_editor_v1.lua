@@ -246,16 +246,22 @@ local BLADEFORM, OMNI, STORM = "juggernaut_bladeform", "juggernaut_omni_slash", 
 local OMNI_MODIFIER = "modifier_juggernaut_omnislash"
 local ATTACK_LISTENER = "modifier_current_skill_color_listener"
 local SKILL_LABELS = { [FURY] = "剑刃风暴", [WARD] = "治疗守卫", [BLADEFORM] = "剑心", [OMNI] = "无敌斩", [STORM] = "球状闪电" }
-local BASE_COLOR_SKILLS, EXTENDED_COLOR_SKILLS = { FURY, WARD }, { FURY, WARD, BLADEFORM, OMNI, STORM }
-local skillVisual = { enabled = false, sessions = {}, candidates = {}, timer = 0, pack = nil, listener = nil, ctx = nil }
+local COLOR_SKILLS = { FURY, WARD, BLADEFORM, OMNI, STORM }
+local BUNDLED_EFFECTS = {
+    [FURY] = "fury", [WARD] = "ward", [BLADEFORM] = "bladeform", [STORM] = "storm",
+    juggernaut_healing_ward_eruption = "ward_burst",
+    juggernaut_omni_slash_jugg = "omni_hit",
+    juggernaut_omni_slash_trail = "omni_trail",
+}
+local skillVisual = { enabled = false, sessions = {}, candidates = {}, timer = 0, listener = nil, ctx = nil }
 
-local function skillPackAvailable()
-    if skillVisual.pack == nil then
+local function useLocalSkillParticle(skill)
+    if skillVisual.localPack == nil then
         local pack = runtimeKV("scripts/npc/current_skill_particles_v1.txt", "CurrentSkillParticles")
-        skillVisual.pack = pack ~= nil and tonumber(pack.Juggernaut) == 1
-        skillVisual.extended = skillVisual.pack and tonumber(pack.Extended) == 1
+        skillVisual.localPack = pack and tonumber(pack.Juggernaut) == 1 or false
+        skillVisual.localExtended = skillVisual.localPack and tonumber(pack.Extended) == 1
     end
-    return skillVisual.pack
+    return skillVisual.localExtended or (skillVisual.localPack and (skill == FURY or skill == WARD))
 end
 
 local function skillAbility(hero, name)
@@ -265,7 +271,7 @@ end
 
 local function colorSkills(hero)
     local abilities, names = {}, {}
-    for _, name in ipairs(skillVisual.extended and EXTENDED_COLOR_SKILLS or BASE_COLOR_SKILLS) do
+    for _, name in ipairs(COLOR_SKILLS) do
         local ability = skillAbility(hero, name)
         if ability then
             abilities[name] = ability
@@ -288,6 +294,9 @@ local function omniModifier(hero, ability)
 end
 
 local function paintSkillParticle(id, rgb, skill)
+    if not useLocalSkillParticle(skill) then
+        return call(ParticleManager, "SetParticleControl", id, 60, Vector(rgb.r, rgb.g, rgb.b))
+    end
     local storm = skill == STORM
     local first = storm and 60 or 56
     for offset = 0, 3 do
@@ -317,7 +326,9 @@ end
 local function startSkillParticle(key, skill, entity, ability, effect, point0, point1)
     local name = effect or skill
     local path = SKILL_DIRECTORY .. name .. ".vpcf"
-    if skill == STORM then
+    if not useLocalSkillParticle(skill) then
+        path = "particles/chronicle/skill_color/" .. BUNDLED_EFFECTS[name] .. ".vpcf"
+    elseif skill == STORM then
         path = "particles/omg/storm_spirit/ball_lightning_adaptive/ball_lightning_adaptive.vpcf"
     elseif skill == BLADEFORM then
         path = SKILL_DIRECTORY .. "jugg_agility_boost.vpcf"
@@ -391,15 +402,13 @@ local function tickSkillParticles(ctx)
     local active = {}
     local modifierOK, hasFury = call(ctx.hero, "HasModifier", "modifier_juggernaut_blade_fury")
     active[FURY] = modifierOK and hasFury == true
-    if skillVisual.extended then
-        local stacksOK, stacks = call(skillModifier(ctx.hero, "modifier_juggernaut_bladeform"), "GetStackCount")
-        active[BLADEFORM] = stacksOK and type(stacks) == "number" and stacks >= 1
-        local stormOK, hasStorm = call(ctx.hero, "HasModifier", "modifier_storm_spirit_ball_lightning")
-        active[STORM] = stormOK and hasStorm == true
-        if not omniModifier(ctx.hero, abilities[OMNI]) then
-            local originOK, origin = call(ctx.hero, "GetAbsOrigin")
-            skillVisual.omniPosition, skillVisual.omniCast = originOK and origin or nil, nil
-        end
+    local stacksOK, stacks = call(skillModifier(ctx.hero, "modifier_juggernaut_bladeform"), "GetStackCount")
+    active[BLADEFORM] = stacksOK and type(stacks) == "number" and stacks >= 1
+    local stormOK, hasStorm = call(ctx.hero, "HasModifier", "modifier_storm_spirit_ball_lightning")
+    active[STORM] = stormOK and hasStorm == true
+    if not omniModifier(ctx.hero, abilities[OMNI]) then
+        local originOK, origin = call(ctx.hero, "GetAbsOrigin")
+        skillVisual.omniPosition, skillVisual.omniCast = originOK and origin or nil, nil
     end
     for key, session in pairs(skillVisual.sessions) do
         local aliveOK, alive = call(session.entity, "IsAlive")
@@ -475,7 +484,6 @@ function M.OnSkillColorAttack(event)
 end
 
 local function enableSkillParticles(ctx)
-    if not skillPackAvailable() then return false, "未准备 OMG15 技能粒子资源。" end
     local abilities = colorSkills(ctx.hero)
     if next(abilities) == nil then return false, "当前英雄没有支持调色的技能。" end
     if skillVisual.enabled and skillVisual.ctx.hero == ctx.hero then return true, "技能调色已开启。" end
@@ -568,9 +576,8 @@ local function visualState(ctx)
     local supported = nativeDemo(ctx)
     local skillCount = 0
     for _ in pairs(skillVisual.sessions) do skillCount = skillCount + 1 end
-    local pack = supported and skillPackAvailable()
     local names = ""
-    if pack then
+    if supported then
         local _, supportedNames = colorSkills(ctx.hero)
         names = supportedNames
     end
@@ -579,7 +586,7 @@ local function visualState(ctx)
         palette = visual.palette, tinted = count, preview = visual.particle ~= nil,
         warmup = visual.warmup, loading = visual.warmup == "loading",
         wearableCount = supported and #visualEntities(ctx, "wearables") or 0,
-        skillColor = { available = names ~= "", pack = pack, enabled = skillVisual.enabled and skillVisual.ctx.hero == (ctx and ctx.hero),
+        skillColor = { available = names ~= "", pack = supported, enabled = skillVisual.enabled and skillVisual.ctx.hero == (ctx and ctx.hero),
             active = skillCount, names = names, warmup = visual.warmup } }
 end
 local function visualParticleColor(rgb)
