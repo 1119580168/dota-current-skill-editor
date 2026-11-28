@@ -169,7 +169,7 @@ var CurrentAbilityEditor = (function () {
       if (!boolean(skills.available)) skillStatus = "当前英雄没有支持调色的技能";
       else if (boolean(skills.enabled) && skills.warmup !== "ready") skillStatus = "正在预载技能粒子…";
       else skillStatus = skills.names || "施放技能查看颜色";
-    } else if (skills && visual.supported) skillStatus = "未准备 OMG15 技能粒子资源";
+    } else if (skills && visual.supported) skillStatus = "请下载创意工坊地图 OMG: Myriad Forge，再重新准备";
     text("SkillColorStatus", skillStatus);
   }
   function colorOperation(op) {

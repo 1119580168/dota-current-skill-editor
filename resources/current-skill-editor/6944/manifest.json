@@ -11,7 +11,7 @@
     {
       "source": "panorama/scripts/custom_game/current_ability_editor.vjs_c",
       "target": "game/dota/panorama/scripts/custom_game/current_ability_editor.vjs_c",
-      "sha256": "3ccbfa789e348cf5bfdada509c32f962df5ffa9503c16e0468369d9187237a67"
+      "sha256": "5813ceeaaab1003243d45b1ffa2243bc56912e0136d5af772048b3143e96de86"
     },
     {
       "source": "panorama/styles/custom_game/current_ability_editor.vcss_c",
@@ -31,7 +31,7 @@
     {
       "source": "current_skill_editor_v1.lua",
       "target": "game/dota/scripts/vscripts/current_skill_editor_v1.lua",
-      "sha256": "5dea8763e899a7d09c80414b2bb0145b349a96b4120a2910bd52891515c44876"
+      "sha256": "9f6c263b9dbb46546e2d1bf21a7bf8775c45591f78e603c8d5aae6a14ece2bd3"
     },
     {
       "source": "current_skill_values_v1.lua",

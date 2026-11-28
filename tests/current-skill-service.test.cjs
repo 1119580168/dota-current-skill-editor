@@ -12,6 +12,7 @@ const f = require("../src/backend/files.cjs");
 const w = require("../src/backend/windows.cjs");
 const localization = require("../src/current-skill-editor/localization.cjs");
 const transport = require("../src/current-skill-editor/transport.cjs");
+const skillParticles = require("../src/current-skill-editor/skill-particles.cjs");
 const {
   createService,
   TARGETS,
@@ -191,6 +192,68 @@ function allowSyntheticLaunch(fx, extraRows = []) {
     return child;
   });
 }
+
+async function writeWorkshopFixture(root, names) {
+  const strings = (text) => Buffer.from(text + "\0", "ascii");
+  const offset = Buffer.alloc(18);
+  const payload = Buffer.alloc(20);
+  payload.writeUInt16LE(12, 4);
+  offset.writeUInt16LE(0x7fff, 6);
+  offset.writeUInt32LE(payload.length, 12);
+  offset.writeUInt16LE(0xffff, 16);
+
+  const folders = new Map();
+  for (const name of names) {
+    const directory = path.posix.dirname(name);
+    const entries = folders.get(directory) || [];
+    entries.push(strings(path.posix.basename(name)), offset);
+    folders.set(directory, entries);
+  }
+  const tree = Buffer.concat([
+    strings("vpcf_c"),
+    ...[...folders].flatMap(([directory, entries]) => [strings(directory), ...entries, strings("")]),
+    strings(""),
+    strings(""),
+  ]);
+  const header = Buffer.alloc(28);
+  header.writeUInt32LE(0x55aa1234);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(tree.length, 8);
+  header.writeUInt32LE(payload.length, 12);
+
+  const directory = path.join(root, "game/dota_addons/vpks", skillParticles.WORKSHOP_ID);
+  const file = path.join(directory, skillParticles.WORKSHOP_ID + ".vpk");
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(file, Buffer.concat([header, tree, payload]));
+  return { file, payload };
+}
+
+test("one-click preparation uses complete Workshop particles and restores them without modifying the archive", async (t) => {
+  const fx = await fixture(t);
+  const { file, payload } = await writeWorkshopFixture(fx.root, skillParticles.PATHS);
+  const archive = await fs.readFile(file);
+  await fx.service.prepare();
+  assert((await fx.service.inspect()).installed);
+  const record = await fx.record();
+  const particleRows = record.lease.files.filter(row => skillParticles.TARGETS.includes(row.target));
+  assert.equal(particleRows.length, 62);
+  for (const row of particleRows) {
+    assert.equal(row.sha, sha(payload));
+    assert.deepEqual(await fs.readFile(path.join(fx.root, row.target)), payload);
+  }
+  assert.match(await fs.readFile(path.join(fx.root, skillParticles.MARKER), "utf8"), /"Extended" "1"/);
+  await fx.service.restore();
+  for (const row of particleRows) assert(!(await f.exists(path.join(fx.root, row.target))));
+  assert.deepEqual(await fs.readFile(file), archive);
+});
+
+test("an incomplete Workshop download leaves skill values and other editor tools ready", async (t) => {
+  const fx = await fixture(t);
+  await writeWorkshopFixture(fx.root, skillParticles.PATHS.slice(0, -1));
+  await fx.service.prepare();
+  assert((await fx.service.inspect()).installed);
+  assert.deepEqual((await fx.record()).lease.files.map(row => row.target), LEASE_TARGETS);
+});
 
 test("current editor prepares leased tools including color resources and a private capability, repeated prepare is idempotent, and explicit restore leaves originals unchanged", async (t) => {
   const fx = await fixture(t);

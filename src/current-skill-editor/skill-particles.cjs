@@ -1,4 +1,8 @@
-// This manifest names local OMG15 assets. The standalone release contains none of their bytes.
+const path = require("node:path");
+const { exists, inside } = require("../backend/files.cjs");
+const { readArchive } = require("./vpk.cjs");
+
+const WORKSHOP_ID = "3670933539";
 const DIRECTORY = "particles/omg/native_skill_vfx/juggernaut";
 const STORM = "particles/omg/storm_spirit/ball_lightning_adaptive";
 const LEGACY_ROOTS = ["juggernaut_blade_fury", "juggernaut_healing_ward", "juggernaut_healing_ward_eruption"];
@@ -29,4 +33,30 @@ const target = (name) => `game/dota/${name}.vpcf_c`;
 const TARGETS = PATHS.map(target);
 const LEGACY_TARGETS = LEGACY.map(target);
 const MARKER = "game/dota/scripts/npc/current_skill_particles_v1.txt";
-module.exports = { ROOTS, PATHS, TARGETS, LEGACY_TARGETS, MARKER };
+async function readWorkshop(root) {
+  const vpk = `${WORKSHOP_ID}.vpk`;
+  const steamapps = path.resolve(root, "../..");
+  const archives = [inside(root, `game/dota_addons/vpks/${WORKSHOP_ID}/${vpk}`)];
+  if (path.basename(steamapps).toLowerCase() === "steamapps" &&
+      path.basename(path.dirname(root)).toLowerCase() === "common") {
+    archives.unshift(inside(steamapps, `workshop/content/570/${WORKSHOP_ID}/${vpk}`));
+  }
+  const wanted = new Set(PATHS.map(name => name + ".vpcf_c"));
+  for (const archive of archives) {
+    try {
+      if (!(await exists(archive))) continue;
+      const particles = await readArchive(archive, wanted, {
+        fileLimit: 2 * 1024 ** 2,
+        totalLimit: 64 * 1024 ** 2,
+      });
+      if ([...particles.values()].every(bytes => bytes.length >= 16 && bytes.readUInt16LE(4) === 12)) {
+        return [...particles].map(([name, bytes]) => ({ target: `game/dota/${name}`, bytes }));
+      }
+    } catch {
+      // A missing or incomplete Workshop download must not block other tools.
+    }
+  }
+  return [];
+}
+
+module.exports = { ROOTS, PATHS, TARGETS, LEGACY_TARGETS, MARKER, WORKSHOP_ID, readWorkshop };

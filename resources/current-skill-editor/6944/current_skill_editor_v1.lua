@@ -475,7 +475,7 @@ function M.OnSkillColorAttack(event)
 end
 
 local function enableSkillParticles(ctx)
-    if not skillPackAvailable() then return false, "未准备 OMG15 技能粒子资源。" end
+    if not skillPackAvailable() then return false, "请下载创意工坊地图 OMG: Myriad Forge，再重新准备。" end
     local abilities = colorSkills(ctx.hero)
     if next(abilities) == nil then return false, "当前英雄没有支持调色的技能。" end
     if skillVisual.enabled and skillVisual.ctx.hero == ctx.hero then return true, "技能调色已开启。" end

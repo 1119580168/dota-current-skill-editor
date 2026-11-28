@@ -8,7 +8,7 @@ Windows x64 便携工具，用于本机 Dota 2 作弊环境。支持搜索、添
 2. 启动 Steam，运行 `Dota Current Skill Editor.exe`，选择 Dota 2 安装目录并点「一键准备」。
 3. 从工具启动游戏。普通本地比赛用桌面面板。官方「试玩英雄」也支持游戏内面板。
 
-升级前退出游戏并在旧版点「恢复工具文件」。解压新版后保留自己的 `data`，再重新准备。完整技能调色的资源准备方法见 [使用说明](docs/current-skill-editor.md)。
+升级前退出游戏并在旧版点「恢复工具文件」。解压新版后保留自己的 `data`，再重新准备。技能调色从已下载的 [OMG: Myriad Forge](https://steamcommunity.com/sharedfiles/filedetails/?id=3670933539) 创意工坊地图自动读取粒子。首次使用请先让 Steam 下载地图。
 
 ## 开发
 

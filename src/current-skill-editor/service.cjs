@@ -300,9 +300,20 @@ function createService({
       if (sha !== hashes?.[basename] || bytes.readUInt16LE(4) !== 12) throw Error("技能粒子文件校验失败：" + basename);
       rows.push({ target, sha, bytes });
     }
-    const bytes = Buffer.from(`"CurrentSkillParticles"\n{\n    "Juggernaut" "1"\n    "Extended" "${extended ? 1 : 0}"\n}\n`);
-    rows.push({ target: skillParticles.MARKER, sha: digest(bytes), bytes });
     return rows;
+  }
+  async function skillFiles() {
+    const local = await localSkillFiles();
+    const rows = new Map(local.map(row => [row.target, row]));
+    if (rows.size < skillParticles.TARGETS.length) {
+      for (const { target, bytes } of await skillParticles.readWorkshop(record.root)) {
+        if (!rows.has(target)) rows.set(target, { target, sha: digest(bytes), bytes });
+      }
+    }
+    if (!rows.size) return [];
+    const extended = rows.size === skillParticles.TARGETS.length;
+    const bytes = Buffer.from(`"CurrentSkillParticles"\n{\n    "Juggernaut" "1"\n    "Extended" "${extended ? 1 : 0}"\n}\n`);
+    return [...rows.values(), { target: skillParticles.MARKER, sha: digest(bytes), bytes }];
   }
   async function inspect() {
     await read();
@@ -410,7 +421,7 @@ function createService({
         if ((await inspect()).installed) return;
         throw Error("已有安装记录未恢复，请先恢复工具文件");
       }
-      const planned = [...await payloadFiles(), ...await localSkillFiles()];
+      const planned = [...await payloadFiles(), ...await skillFiles()];
       const names = await localization.generate(record.root, "schinese");
       if (
         !Buffer.isBuffer(names) ||

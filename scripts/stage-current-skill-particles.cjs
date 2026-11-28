@@ -7,11 +7,11 @@ const { ROOTS, PATHS } = require("../src/current-skill-editor/skill-particles.cj
 async function main() {
   const [project, output] = process.argv.slice(2);
   if (!project || !output || !path.isAbsolute(project) || !path.isAbsolute(output)) {
-    throw Error("Pass the absolute OMG15 checkout and a new local skill-particles folder.");
+    throw Error("Pass the absolute map development checkout and a new local skill-particles folder.");
   }
   await noLinks(project);
   await noLinks(output);
-  // OMG15 uses app-managed junctions for these two roots. Resolve read-only
+  // The development checkout uses app-managed junctions for these two roots. Resolve read-only
   // inputs once, while keeping staging and installation on checked paths.
   const content = await fs.realpath(path.join(project, "content"));
   const game = await fs.realpath(path.join(project, "game"));
@@ -27,7 +27,7 @@ async function main() {
       fs.readFile(source, "utf8"), fs.readFile(compiled), fs.stat(source), fs.stat(compiled),
     ]);
     if (compiledStat.mtimeMs < sourceStat.mtimeMs || bytes.length < 16 || bytes.readUInt16LE(4) !== 12) {
-      throw Error(`Compile the current OMG15 source before staging ${name}`);
+      throw Error(`Compile the current map source before staging ${name}`);
     }
     resources.set(name, bytes);
     for (const match of authoring.matchAll(/resource:"(particles\/omg\/[^"\r\n]+\.vpcf)"/g)) {
@@ -35,7 +35,7 @@ async function main() {
     }
   }
   for (const name of ROOTS) await visit(name);
-  if (resources.size !== PATHS.length) throw Error("OMG15 skill particle closure changed");
+  if (resources.size !== PATHS.length) throw Error("The skill particle closure changed");
   await fs.mkdir(output);
   const hashes = {};
   for (const [name, bytes] of resources) {
@@ -44,6 +44,6 @@ async function main() {
     hashes[file] = crypto.createHash("sha256").update(bytes).digest("hex");
   }
   await fs.writeFile(path.join(output, "manifest.json"), JSON.stringify(hashes, null, 2) + "\n", { flag: "wx" });
-  console.log(`Staged ${resources.size} local OMG15 particles.`);
+  console.log(`Staged ${resources.size} local skill particles.`);
 }
 main().catch((error) => { console.error(error.message); process.exitCode = 1; });
