@@ -7,6 +7,7 @@ const ABILITY = /^[a-z][a-z0-9_]{0,127}$/;
 const REQUEST_ID = /^[a-zA-Z0-9_-]{1,48}$/;
 const LIMIT = 64 * 1024;
 const BOOTSTRAP = "script_reload_code current_skill_editor_v1.lua";
+const SIMPLE_VISUAL_ACTIONS = ["stop", "reset", "skills_on", "skills_off"];
 const REQUEST_TIMEOUT = "CURRENT_SKILL_REQUEST_TIMEOUT";
 const CATEGORIES = new Set([
   "default",
@@ -264,12 +265,43 @@ function argumentsFor(payload) {
     add: ["action", "ability", "level", "allowRisk"],
     level: ["action", "ability", "level"],
     remove: ["action", "ability"],
+    remove_native: ["action", "ability", "instance"],
+    visual: ["action", "op", "target", "r", "g", "b"],
+    values: ["action", "op", "ability", "field", "level", "value", "page"],
   };
   const allowed = fields[payload.action];
   if (!allowed || Object.keys(payload).some((key) => !allowed.includes(key)))
     throw Error("技能操作或参数字段无效");
   const action = payload.action;
   if (action === "snapshot" || action === "close") return action;
+  if (action === "values") {
+    const { op, ability, field, level, value, page } = payload;
+    if (["on", "off"].includes(op) && Object.keys(payload).length === 2) return `values ${op}`;
+    if (typeof ability !== "string" || !/^[a-z][a-z0-9_]{0,127}$/.test(ability)) throw Error("技能名称无效");
+    if (op === "select" && Number.isInteger(page) && page >= 1 && page <= 1000
+        && Object.keys(payload).length === 4) return `values select ${ability} ${page}`;
+    if (!["set", "reset"].includes(op) || typeof field !== "string"
+        || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field) || Object.hasOwn(payload, "page")
+        || !Number.isInteger(level) || level < 1 || level > 16
+        || (op === "reset" && Object.hasOwn(payload, "value"))
+        || (op === "set" && (!Number.isFinite(value) || Math.abs(value) > 3.402823466e38))) throw Error("技能数值操作无效");
+    return `values ${op} ${ability} ${field} ${level}${op === "set" ? " " + value : ""}`;
+  }
+  if (action === "visual") {
+    const { op } = payload;
+    if (SIMPLE_VISUAL_ACTIONS.includes(op)) {
+      if (Object.keys(payload).some((key) => !["action", "op"].includes(key)))
+        throw Error("调色停止或恢复参数无效");
+      return `visual ${op}`;
+    }
+    if (!["tint", "color", "preview"].includes(op) ||
+        [payload.r, payload.g, payload.b].some((v) => !Number.isInteger(v) || v < 0 || v > 255))
+      throw Error("调色操作或 RGB 无效");
+    if (op === "tint" && !["hero", "wearables", "all"].includes(payload.target))
+      throw Error("模型染色范围无效");
+    if (op !== "tint" && payload.target !== undefined) throw Error("调色参数字段无效");
+    return `visual ${op}${op === "tint" ? " " + payload.target : ""} ${payload.r} ${payload.g} ${payload.b}`;
+  }
   if (action === "panel") {
     if (!["open", "close"].includes(payload.mode)) throw Error("面板模式无效");
     return `panel ${payload.mode}`;
@@ -301,6 +333,11 @@ function argumentsFor(payload) {
   if (typeof payload.ability !== "string" || !ABILITY.test(payload.ability))
     throw Error("技能内部名称无效");
   if (action === "remove") return "remove " + payload.ability;
+  if (action === "remove_native") {
+    if (!Number.isInteger(payload.instance) || payload.instance < 1 || payload.instance > 2147483647)
+      throw Error("原生技能实例无效");
+    return `remove_native ${payload.ability} ${payload.instance}`;
+  }
   const level =
     payload.level === undefined && action === "add" ? 1 : payload.level;
   if (!Number.isInteger(level) || level < 0 || level > 100)
@@ -352,6 +389,25 @@ function validateCommand(command, rid) {
     Object.assign(payload, { ability: parts[4], level: Number(parts[5]) });
   else if (action === "remove" && parts.length === 5)
     payload.ability = parts[4];
+  else if (action === "remove_native" && parts.length === 6)
+    Object.assign(payload, { ability: parts[4], instance: Number(parts[5]) });
+  else if (action === "values") {
+    payload.op = parts[4];
+    if (payload.op === "select" && parts.length === 7) {
+      Object.assign(payload, { ability: parts[5], page: Number(parts[6]) });
+    } else if (payload.op === "set" && parts.length === 9 || payload.op === "reset" && parts.length === 8) {
+      Object.assign(payload, { ability: parts[5], field: parts[6], level: Number(parts[7]) });
+      if (payload.op === "set") payload.value = Number(parts[8]);
+    } else if (!["on", "off"].includes(payload.op) || parts.length !== 5) throw Error("技能数值控制消息无效");
+  }
+  else if (action === "visual") {
+    payload.op = parts[4];
+    if (payload.op === "tint" && parts.length === 9)
+      Object.assign(payload, { target: parts[5], r: Number(parts[6]), g: Number(parts[7]), b: Number(parts[8]) });
+    else if (["color", "preview"].includes(payload.op) && parts.length === 8)
+      Object.assign(payload, { r: Number(parts[5]), g: Number(parts[6]), b: Number(parts[7]) });
+    else if (!SIMPLE_VISUAL_ACTIONS.includes(payload.op) || parts.length !== 5) throw Error("调色控制消息无效");
+  }
   else if (action === "panel" && parts.length === 5)
     payload.mode = parts[4];
   else if (!["snapshot", "close"].includes(action) || parts.length !== 4)

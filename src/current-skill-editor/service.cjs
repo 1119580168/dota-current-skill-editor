@@ -6,6 +6,7 @@ const f = require("../backend/files.cjs");
 const w = require("../backend/windows.cjs");
 const localization = require("./localization.cjs");
 const transportModule = require("./transport.cjs");
+const skillParticles = require("./skill-particles.cjs");
 const BUILD = 6944;
 const REFERENCE = Object.freeze({
   patch: "7.41f",
@@ -17,6 +18,11 @@ const TARGETS = Object.freeze([
   "game/dota/panorama/layout/custom_game/current_ability_editor.vxml_c",
   "game/dota/panorama/scripts/custom_game/current_ability_editor.vjs_c",
   "game/dota/panorama/styles/custom_game/current_ability_editor.vcss_c",
+  "game/dota/particles/chronicle/current_color_preview.vpcf_c",
+  "game/dota/scripts/vscripts/current_color_precache_v1.lua",
+  "game/dota/scripts/vscripts/modifier_current_skill_color_listener.lua",
+  "game/dota/scripts/vscripts/current_skill_values_v1.lua",
+  "game/dota/scripts/vscripts/modifier_current_skill_values.lua",
 ]);
 const COMMAND = "sv_cheats 1; script_reload_code current_skill_editor_v1.lua";
 const SESSION_TARGET = "game/dota/scripts/npc/current_skill_session_v1.txt";
@@ -25,6 +31,7 @@ const LEASE_TARGETS = Object.freeze([
   localization.TARGET,
   SESSION_TARGET,
 ]);
+const SKILL_TARGETS = [...skillParticles.TARGETS, skillParticles.MARKER];
 const digest = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const SHA = /^[a-f0-9]{64}$/;
 const DEFAULT_ROOT = path.join(
@@ -212,13 +219,13 @@ function createService({
       !SHA.test(lease.infSha || "") ||
       typeof lease.restored !== "boolean" ||
       !Array.isArray(lease.files) ||
-      lease.files.length > LEASE_TARGETS.length
+      lease.files.length > LEASE_TARGETS.length + SKILL_TARGETS.length
     )
       throw Error("安装清单无效，拒绝恢复");
     const seen = new Set();
     for (const row of lease.files) {
       if (
-        !LEASE_TARGETS.includes(row.target) ||
+        ![...LEASE_TARGETS, ...SKILL_TARGETS].includes(row.target) ||
         seen.has(row.target) ||
         !SHA.test(row.sha || "") ||
         typeof row.owned !== "boolean" ||
@@ -241,7 +248,7 @@ function createService({
       manifest.schema !== 1 ||
       manifest.clientBuild !== BUILD ||
       !Array.isArray(manifest.files) ||
-      manifest.files.length !== 4
+      manifest.files.length !== TARGETS.length
     )
       throw Error("现代工具资源清单无效");
     const rows = [],
@@ -269,6 +276,34 @@ function createService({
     }
     return rows;
   }
+  async function localSkillFiles() {
+    const folder = f.inside(data, "skill-particles");
+    await f.noLinks(folder);
+    if (!(await f.exists(folder))) return [];
+    const manifest = f.inside(folder, "manifest.json");
+    await f.noLinks(manifest);
+    if ((await fs.stat(manifest)).size > 16 * 1024) throw Error("技能粒子清单过大");
+    const hashes = await f.readJson(manifest);
+    if (!hashes || typeof hashes !== "object" || Array.isArray(hashes)) throw Error("技能粒子清单无效");
+    const extended = Object.keys(hashes).length !== skillParticles.LEGACY_TARGETS.length;
+    const targets = extended ? skillParticles.TARGETS : skillParticles.LEGACY_TARGETS;
+    if (Object.keys(hashes).length !== targets.length) throw Error("技能粒子清单不完整");
+    const rows = [];
+    for (const target of targets) {
+      const basename = path.posix.basename(target);
+      const source = f.inside(folder, basename);
+      await f.noLinks(source);
+      const stat = await fs.stat(source);
+      if (!stat.isFile() || stat.size < 16 || stat.size > 2 * 1024 ** 2) throw Error("技能粒子文件无效：" + basename);
+      const bytes = await fs.readFile(source);
+      const sha = digest(bytes);
+      if (sha !== hashes?.[basename] || bytes.readUInt16LE(4) !== 12) throw Error("技能粒子文件校验失败：" + basename);
+      rows.push({ target, sha, bytes });
+    }
+    const bytes = Buffer.from(`"CurrentSkillParticles"\n{\n    "Juggernaut" "1"\n    "Extended" "${extended ? 1 : 0}"\n}\n`);
+    rows.push({ target: skillParticles.MARKER, sha: digest(bytes), bytes });
+    return rows;
+  }
   async function inspect() {
     await read();
     let build = null,
@@ -293,7 +328,12 @@ function createService({
         sourceRevision === REFERENCE.sourceRevision;
       compatible = true;
       const lease = validateLease();
-      installed = !!lease && lease.files.length === 6 && !lease.restored;
+      const targets = new Set(lease?.files.map((row) => row.target));
+      const skillCount = SKILL_TARGETS.filter((target) => targets.has(target)).length;
+      installed = !!lease && !lease.restored && LEASE_TARGETS.every((target) => targets.has(target))
+        && (skillCount === 0 || skillCount === SKILL_TARGETS.length
+          || (skillCount === skillParticles.LEGACY_TARGETS.length + 1 && targets.has(skillParticles.MARKER)
+            && skillParticles.LEGACY_TARGETS.every((target) => targets.has(target))));
       for (const row of lease?.files || []) {
         const file = f.inside(record.root, row.target);
         await f.noLinks(file);
@@ -370,7 +410,7 @@ function createService({
         if ((await inspect()).installed) return;
         throw Error("已有安装记录未恢复，请先恢复工具文件");
       }
-      const planned = await payloadFiles();
+      const planned = [...await payloadFiles(), ...await localSkillFiles()];
       const names = await localization.generate(record.root, "schinese");
       if (
         !Buffer.isBuffer(names) ||

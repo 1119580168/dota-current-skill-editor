@@ -14,10 +14,13 @@ local function fixture(options)
     if options and options.map then env.map = options.map end
     env.addonInfo = options and options.addonInfo or nil
     env.capability = string.rep("a", 64) -- Synthetic fixture only.
+    local sequence = 500
     local function ability(name, index, maximum)
+        sequence = sequence + 1
         local object = { name = name, index = index, maximum = maximum or 4,
-            level = 0, hidden = false, active = true, null = false }
+            level = 0, hidden = false, active = true, null = false, entityIndex = sequence }
         function object:IsNull() return self.null end
+        function object:entindex() return self.entityIndex end
         function object:GetAbilityName() return self.name end
         function object:GetAbilityIndex() return self.index end
         function object:GetLevel() return self.level end
@@ -35,7 +38,12 @@ local function fixture(options)
         return object
     end
     local function hero(name)
-        local object = { name = name, slots = {}, owner = 3, null = false }
+        local object = { name = name, slots = {}, owner = 3, null = false, color = { x = 210, y = 220, z = 230 } }
+        function object:GetRenderColor() return self.color end
+        function object:SetRenderColor(r, g, b) if env.colorNoop then return end self.color = { x = r, y = g, z = b } end
+        function object:FirstMoveChild() return self.child end
+        function object:GetAbsOrigin() return self.position or Vector(0, 0, 0) end
+        function object:IsAlive() return env.alive ~= false end
         function object:IsNull() return self.null end
         function object:IsRealHero() return true end
         function object:IsClone() return env.clone end
@@ -135,6 +143,7 @@ local function fixture(options)
         } },
         ["scripts/npc/current_skill_session_v1.txt"] = { CurrentSkillSession = { Capability = env.capability } },
     }
+    if options and options.customizeKv then options.customizeKv(kv) end
     if options and options.modernDefinitions then
         -- Synthetic split schema; no Valve definitions are embedded.
         kv["scripts/npc/npc_abilities.txt"].DOTAAbilities.test_bolt.MaxLevel = "1"
@@ -173,6 +182,7 @@ local function fixture(options)
     _G.GetListenServerHost = function() return env.listenPawn end
     _G.GetMapName = function() return env.map end
     _G.EntIndexToHScript = function(index)
+        if index == 51 then return env.ward end
         if index == 42 then return env.host elseif index == 21 then return env.listenPawn
         elseif index == 84 then return env.remote elseif index == 63 then return env.hero end
     end
@@ -198,6 +208,9 @@ local function fixture(options)
     end }
     if options and options.nativeDemo == false then _G.GameRules.herodemo = nil end
     _G.LoadKeyValues = function(path)
+        if path == "scripts/npc/current_skill_particles_v1.txt" and options and options.skillPack then
+            return { CurrentSkillParticles = { Juggernaut = "1", Extended = options.extendedPack and "1" or "0" } }
+        end
         expect(not path:match("^resource/localization/"), "server Lua never reads native localization files")
         if path == "scripts/npc/current_skill_session_v1.txt" and env.noSession then return nil end
         if path == "addoninfo.txt" then return env.addonInfo end
@@ -227,6 +240,29 @@ local function fixture(options)
         DynamicHud_Destroy = function(_, playerID, id)
             table.insert(env.destroyedHud, { playerID = playerID, id = id })
         end,
+    }
+    _G.Vector = function(x, y, z) return { x = x, y = y, z = z } end
+    _G.ListenToGameEvent = function(name, callback)
+        equal(name, "npc_spawned", "only summon event is registered")
+        env.onSpawn = callback
+        return 1
+    end
+    _G.PrecacheResource = function(kind, particle, ctx)
+        equal(kind, "particle", "only fixed particle precache")
+        equal(particle, "particles/chronicle/current_color_preview.vpcf", "no arbitrary particle path")
+        if env.particlePrecacheThrow then error("synthetic precache failure") end
+    end
+    _G.PrecacheUnitFromTableAsync = function(data, callback)
+        equal(data.MapUnitName, "npc_dota_creep_goodguys_melee", "fixed native precache carrier definition")
+        equal(data.vscripts, "current_color_precache_v1.lua", "fixed engine precache context hook")
+        if env.visualPrecacheThrow then error("synthetic table precache failure") end
+        if env.visualPrecacheDeferred then env.visualPrecacheCallback = callback else callback() end
+    end
+    _G.ParticleManager = {
+        CreateParticle = function(_, path, attach, owner) equal(owner, env.hero, "preview belongs to local hero") env.particleCreated = (env.particleCreated or 0) + 1 return env.particleCreated end,
+        SetParticleControl = function(_, id, cp, rgb) equal(cp, 60, "fixed color CP") env.particleColor = rgb end,
+        DestroyParticle = function() env.particleDestroyed = (env.particleDestroyed or 0) + 1 end,
+        ReleaseParticleIndex = function() env.particleReleased = (env.particleReleased or 0) + 1 end,
     }
     env.module = assert(dofile(source))
     function env:finishPrecache() local operation = table.remove(self.precache, 1) expect(operation ~= nil, "precache is pending") operation.callback() end
@@ -828,5 +864,293 @@ local epochC = fixture().module.runtimeEpoch
 expect(epochB ~= epochC, "fallback fixture loads also get distinct state identities")
 e = fixture({ uniqueEpoch = "invalid epoch\nmarker" })
 expect(e.module.runtimeEpoch:match("^[a-zA-Z0-9_%-]+$") and #e.module.runtimeEpoch <= 96, "untrusted malformed engine epoch uses bounded fallback")
+-- Demo visuals preserve exact entities, original colors and foreign changes.
+e = fixture()
+local originalColor = e.hero.color
+expect(e.module.Visual({ op = "tint", target = "hero", r = 0, g = 90, b = 255 }), "native demo model tint succeeds")
+equal(e.hero.color.x, 0, "zero RGB remains valid")
+equal(e.module.Status().visual.tinted, 1, "snapshot counts actual model lease")
+expect(e.module.Visual({ op = "color", r = 255, g = 0, b = 100 }), "existing tint updates")
+expect(e.module.Visual({ op = "reset" }), "tint restores original")
+equal(e.hero.color.x, originalColor.x, "original red restored")
+equal(e.hero.color.y, originalColor.y, "original green restored")
+e:originalIntact()
+expect(not e.module.Visual({ op = "tint", target = "hero", r = -1, g = 0, b = 0 }), "bad RGB rejected")
+expect(not e.module.Visual({ op = "tint", target = "hero", r = 1.5, g = 0, b = 0 }), "fraction RGB rejected")
+expect(not e.module.Visual({ op = "preview", r = 1, g = 2, b = 3, path = "anything" }), "arbitrary particle path rejected")
+expect(e.module.Visual({ op = "preview", r = 255, g = 0, b = 20 }), "original preview starts")
+expect(e.module.Visual({ op = "color", r = 0, g = 255, b = 20 }), "live particle color changes")
+equal(e.particleColor.y, 255, "particle CP receives new color")
+expect(e.module.Visual({ op = "stop" }), "preview stops")
+equal(e.particleDestroyed, 1, "preview destroyed once")
+equal(e.particleReleased, 1, "preview released once")
+expect(e.module.Visual({ op = "tint", target = "hero", r = 1, g = 2, b = 3 }), "tint before external change")
+e.hero.color = { x = 40, y = 50, z = 60 }
+expect(not e.module.Visual({ op = "reset" }), "external change reported")
+equal(e.hero.color.x, 40, "external color not overwritten by restore")
+expect(e.module.Visual({ op = "tint", target = "hero", r = 9, g = 8, b = 7 }), "new lease after external color")
+e.cheats = false
+e.timers["CurrentSkillEditor:VisualLease"].callback()
+equal(e.hero.color.x, 40, "cheat disable cleans up original entity")
+e = fixture({ map = "dota", nativeDemo = false })
+expect(not e.module.Visual({ op = "tint", target = "hero", r = 1, g = 2, b = 3 }), "ordinary matches cannot tint")
+expect(not e.module.Status().visual.supported, "ordinary snapshot disables colors")
+e = fixture()
+e.issuer = e.remote
+expect(not e.module.Visual({ op = "reset" }), "foreign console cannot reset")
+e = fixture()
+e.issuer = nil
+expect(e.module.BridgeRequest(e.capability, "visual-bridge", "visual", { op = "tint", target = "hero", r = 12, g = 34, b = 56 }), "authorized bridge can tint")
+equal(e.hero.color.z, 56, "bridge color readback")
+e.commands.current_skill_bridge(nil, e.capability, "visual-command", "visual", "tint", "hero", "0", "128", "255")
+equal(e.hero.color.z, 255, "fixed console grammar includes fifth visual argument")
+e = fixture()
+e.visualPrecacheDeferred = true
+expect(e.module.Visual({ op = "preview", r = 40, g = 180, b = 255 }), "async visual warmup accepted")
+equal(e.particleCreated, nil, "no particle is created before real precache callback")
+expect(e.module.Status().visual.loading, "loading is explicit")
+expect(e.module.Visual({ op = "stop" }), "stop cancels queued preview")
+e.visualPrecacheCallback()
+equal(e.particleCreated, nil, "late callback cannot recreate canceled preview")
+equal(e.module.Status().visual.warmup, "ready", "completed precache may be reused")
+expect(e.module.Visual({ op = "preview", r = 255, g = 0, b = 0 }), "warm cache creates preview")
+equal(e.particleCreated, 1, "one preview is created")
+e = fixture()
+e.visualPrecacheDeferred = true
+expect(e.module.Visual({ op = "preview", r = 40, g = 180, b = 255 }), "warmup before hero replacement")
+local late = e.visualPrecacheCallback
+e.hero = e.makeHero("npc_dota_hero_new")
+late()
+equal(e.particleCreated, nil, "hero replacement cancels late preview")
+e = fixture()
+e.visualPrecacheDeferred = true
+expect(e.module.Visual({ op = "preview", r = 40, g = 180, b = 255 }), "warmup before timeout")
+late = e.visualPrecacheCallback
+e.timers["CurrentSkillEditor:VisualPrecacheTimeout"].callback()
+equal(e.module.Status().visual.warmup, "failed", "warmup timeout is explicit")
+late()
+equal(e.particleCreated, nil, "timed out callback cannot create particle")
+e = fixture()
+expect(e.module.HandleRequest(42, { action = "visual", requestId = "color-ui", PlayerID = 99, op = "tint", target = "hero", r = 12, g = 34, b = 56 }), "native event identity metadata is ignored after source authorization")
+equal(e.hero.color.x, 12, "authorized UI tint is read back")
+expect(not e.module.HandleRequest(84, { action = "visual", requestId = "color-foreign", PlayerID = 3, op = "reset" }), "forged payload cannot reset another source")
+e = fixture({ skillPack = true })
+e.hero.slots[1] = e.makeAbility("juggernaut_blade_fury", 1, 4)
+e.hero.slots[2] = e.makeAbility("juggernaut_healing_ward", 2, 4)
+function e.hero:HasModifier(name) return name == "modifier_juggernaut_blade_fury" and e.spin == true end
+e.ward = e.makeHero("npc_dota_juggernaut_healing_ward")
+function e.ward:GetOwner() return e.wardOwner end
+function e.ward:IsAlive() return e.wardAlive ~= false end
+local created, released, latest = {}, {}, {}
+ParticleManager.CreateParticle = function(_, particle, attach, owner)
+    table.insert(created, { particle = particle, owner = owner })
+    return #created
+end
+ParticleManager.SetParticleControl = function(_, id, cp, rgb) latest[cp] = rgb end
+ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
+expect(e.module.Visual({ op = "skills_on" }), "supported native skill color enables")
+local colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
+colorTick()
+equal(#created, 0, "enabling does not spawn model preview or skill visuals")
+e.spin = true
+colorTick()
+expect(created[1].particle:match("juggernaut_blade_fury%.vpcf$"), "real modifier starts fury overlay")
+equal(latest[5].x, 260, "fury supplies radius control point")
+expect(e.module.Visual({ op = "color", r = 230, g = 45, b = 240 }), "live session can change color")
+equal(latest[56].x, 230, "active fury RGB is updated")
+e.spin = false
+colorTick()
+expect(released[1], "fury is released after real modifier ends")
+e.wardOwner = e.remote
+e.onSpawn({ entindex = 51 })
+colorTick()
+equal(#created, 1, "foreign ward creates no particles")
+e.wardOwner = e.hero
+colorTick()
+equal(#created, 3, "owned ward attaches ambient and eruption")
+equal(created[2].owner, e.ward, "ambient follows ward rather than hero")
+equal(created[3].owner, nil, "eruption is world anchored")
+e.wardAlive = false
+colorTick()
+expect(released[2] and released[3], "ward removal releases both effects")
+expect(e.module.Visual({ op = "skills_off" }), "skill color can be disabled")
+equal(colorTick(), nil, "disabled color timer stops")
+e:originalIntact()
+e = fixture({ skillPack = true, extendedPack = true })
+local omni = e.makeAbility("juggernaut_omni_slash", 1)
+local swift = e.makeAbility("juggernaut_swift_slash", 2)
+e.hero.slots[1], e.hero.slots[2] = omni, swift
+e.hero.slots[3] = e.makeAbility("juggernaut_bladeform", 3)
+e.hero.slots[4] = e.makeAbility("storm_spirit_ball_lightning", 4)
+local currentCast, lightning, stacks
+local blade = { IsNull = function() return false end, GetStackCount = function() return stacks end }
+function e.hero:FindModifierByName(name)
+    if name == "modifier_juggernaut_omnislash" then return currentCast end
+    if name == "modifier_juggernaut_bladeform" then return blade end
+end
+function e.hero:HasModifier(name) return name == "modifier_storm_spirit_ball_lightning" and lightning == true end
+local listener = { IsNull = function(self) return self.destroyed == true end, Destroy = function(self) self.destroyed = true end }
+function e.hero:AddNewModifier(_, _, name)
+    equal(name, "modifier_current_skill_color_listener", "attaches the editor's own attack listener")
+    return listener
+end
+_G.LinkLuaModifier = function(name, path)
+    equal(path, name .. ".lua", "registers the owned modifier script")
+end
+local function cast(source)
+    return { IsNull = function() return false end, GetName = function() return "modifier_juggernaut_omnislash" end,
+        GetAbility = function() return source end }
+end
+local enemy = e.makeHero("test_target")
+created, released, latest = {}, {}, {}
+ParticleManager.CreateParticle = function(_, particle, _, owner)
+    table.insert(created, { particle = particle, owner = owner, cp = {} })
+    return #created
+end
+ParticleManager.SetParticleControl = function(_, id, point, vector) created[id].cp[point] = vector end
+ParticleManager.ReleaseParticleIndex = function(_, id) released[id] = true end
+equal(e.module.Status().visual.skillColor.names, "剑心 / 无敌斩 / 球状闪电", "extended names follow actual abilities")
+expect(e.module.Visual({ op = "skills_on" }), "extended skill color enables")
+colorTick = e.timers["CurrentSkillEditor:SkillColor"].callback
+colorTick()
+currentCast = cast(swift)
+e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+equal(#created, 0, "shared Swift Slash modifier is excluded")
+currentCast = cast(omni)
+e.module.OnSkillColorOmniStart({ unit = e.hero, added_buff = currentCast })
+e.hero.position = Vector(180, 0, 0)
+e.module.OnSkillColorAttack({ attacker = enemy, target = e.hero })
+equal(#created, 0, "foreign attacker cannot spawn Omni effects")
+e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+equal(#created, 2, "Omnislash produces impact and displaced trail")
+equal(created[1].owner, enemy, "Omnislash impact follows the target")
+equal(created[2].cp[0].z, 64, "trail captures the elevated starting position")
+equal(created[2].cp[1].x, 180, "trail ends at the cast jump position")
+e.module.OnSkillColorAttack({ attacker = e.hero, target = enemy })
+equal(#created, 3, "stationary slash produces impact only")
+currentCast = nil
+for _ = 1, 16 do colorTick() end
+expect(released[1] and released[2] and released[3], "Omnislash effects expire")
+stacks = 1
+colorTick()
+expect(created[4].particle:match("jugg_agility_boost%.vpcf$"), "positive Bladeform stacks create the overlay")
+stacks, lightning = 0, true
+colorTick()
+expect(released[4], "zero Bladeform stacks release the overlay")
+expect(created[5].particle:match("ball_lightning_adaptive%.vpcf$"), "Ball Lightning applies only while travelling")
+expect(e.module.Visual({ op = "color", r = 200, g = 25, b = 155 }), "RGB updates live extended effects")
+equal(created[5].cp[60].x, 200, "Ball Lightning uses its own RGB control points")
+lightning = false
+colorTick()
+expect(released[5], "ending Ball Lightning releases the overlay")
+expect(e.module.Visual({ op = "skills_off" }) and listener.destroyed, "switch off removes the attack listener")
+local expandedSkills = { "faceless_void_time_walk", "faceless_void_time_dilation", "faceless_void_time_lock",
+    "faceless_void_chronosphere", "lina_dragon_slave", "abaddon_borrowed_time" }
+e = fixture({ customizeKv = function(kv)
+    local abilities = kv["scripts/npc/npc_abilities.txt"].DOTAAbilities
+    abilities.juggernaut_blade_fury = { AbilityValues = { blade_fury_damage = { value = "85 115 145 175" }, blade_fury_radius = "260" } }
+    for _, name in ipairs(expandedSkills) do
+        abilities[name] = { AbilitySpecial = { ["01"] = { var_type = "FIELD_INTEGER", Duration = "1 2 3 4" } } }
+    end
+    local defaults = { a_negative = { value = "-4.5 -5.5 -6.5 -7.5", special_bonus_fake = "+2" }, b_tiny = "0.000125" }
+    for i = 1, 12 do defaults[string.format("field_%02d", i)] = "1 2 3 4" end
+    defaults.self_movespeed_tooltip = "2"
+    kv["scripts/npc/npc_heroes.txt"].DOTAHeroes.npc_dota_hero_test_bolt.AbilityDefinitions = {
+        test_unlisted_kv = { AbilityValues = defaults, AbilityCooldown = "8 7 6 5" },
+    }
+end })
+local vfxAbility = e.makeAbility("juggernaut_blade_fury", 1, 4)
+function vfxAbility:GetLevelSpecialValueNoOverride(name, level)
+    return name == "blade_fury_damage" and (85 + 30 * level) or 260
+end
+e.hero.slots[1] = vfxAbility
+local kvMod = { IsNull = function(self) return self.removed == true end, Destroy = function(self) self.removed = true end }
+function e.hero:AddNewModifier(_, _, name)
+    equal(name, "modifier_current_skill_values", "values installs its own modifier")
+    return kvMod
+end
+_G.DoIncludeScript = function(name)
+    equal(name, "current_skill_values_v1.lua", "fixed value plugin path")
+    dofile("tools/current-ability/" .. name)
+end
+local function valuesRequest(id, op, value)
+    local args = { op = op }
+    if op == "set" or op == "reset" then
+        args.ability, args.field, args.level, args.value = "juggernaut_blade_fury", "blade_fury_damage", 4, value
+    end
+    return e.module.BridgeRequest(e.capability, id, "values", args)
+end
+local on, initial = valuesRequest("values-on", "on")
+expect(on and initial.values.enabled, "values can be enabled over the authenticated bridge")
+for index, name in ipairs(expandedSkills) do
+    local ability = e.makeAbility(name, index + 1, 4)
+    function ability:GetLevelSpecialValueNoOverride() return 100 end
+    e.hero.slots[index + 1] = ability
+end
+local expandedOK, expanded = e.module.BridgeRequest(e.capability, "values-expanded-hero", "snapshot", {})
+expect(expandedOK, "native preview can read an expanded skill combination")
+for _, name in ipairs(expandedSkills) do
+    expect(expanded.values.byAbility[name], "supported held skill appears regardless of its source hero: " .. name)
+end
+local set, read = valuesRequest("values-set", "set", 650)
+expect(set, "typed values can exceed slider range")
+equal(read.values.byAbility.juggernaut_blade_fury.fields[1].levelValues[4].value, 650, "returns exact entered value at level four")
+equal(read.values.byAbility.juggernaut_blade_fury.fields[1].levelValues[3].value, 145, "other levels retain their baseline")
+local wire = table.concat(e.logs, "\n")
+expect(wire:find('"byAbility":{', 1, true) and wire:find('"juggernaut_blade_fury":{"fields":[', 1, true),
+    "real console JSON preserves the per-skill map and fields")
+expect(wire:find('"levelValues":[', 1, true) and wire:find('"value":650', 1, true), "console JSON carries level-specific values")
+local plugin = _G.__current_skill_values_v1
+local query = { ability = vfxAbility, ability_special_value = "blade_fury_damage", ability_special_level = 3 }
+equal(plugin.GetOverride(e.hero, query), 650, "engine callback sees the override")
+equal(plugin.GetOverride(e.makeHero("other"), query), nil, "foreign heroes cannot receive the override")
+expect(not valuesRequest("values-invalid", "set", 1e40), "server bounds values to finite engine floats")
+expect(valuesRequest("values-zero", "set", 0), "zero is a valid override")
+equal(plugin.GetOverride(e.hero, query), 0, "zero is distinct from no override")
+expect(valuesRequest("values-reset", "reset"), "individual values can reset")
+equal(plugin.GetOverride(e.hero, query), nil, "reset restores engine fallback")
+local newSkill = e.makeAbility("test_unlisted_kv", 8, 4)
+function newSkill:GetLevelSpecialValueNoOverride(name, level)
+    if name == "a_negative" then return -4.5 - level end
+    if name == "b_tiny" then return 0.000125 end
+    return level + 1
+end
+e.hero.slots[8] = newSkill
+local function generic(id, op, data)
+    data.op = op
+    data.ability = "test_unlisted_kv"
+    return e.module.BridgeRequest(e.capability, id, "values", data)
+end
+local selected, preview = generic("values-unlisted", "select", {page = 1})
+expect(selected, "modern KV skill outside hand-written presentation can be selected")
+equal(preview.values.selected, "test_unlisted_kv", "server returns selected ability")
+equal(#preview.values.byAbility.test_unlisted_kv.fields, 10, "only selected skill fields are paged")
+expect(not preview.values.byAbility.test_unlisted_kv.fields[1].readonly, "top-level cooldown accepts edits")
+expect(generic("values-cooldown", "set", {field = "AbilityCooldown", level = 4, value = 6.25}), "numeric metadata accepts edits")
+newSkill:SetLevel(4)
+local base = preview.values.byAbility.test_unlisted_kv.fields[1].levelValues[4].base
+equal(plugin.GetMetadataAdjustment(e.hero, {ability = newSkill}, "AbilityCooldown"), (1 - 6.25 / base) * 100, "cooldown modifier uses only the selected ability and rank")
+local changed, genericRead = generic("values-generic-edit", "set", {field = "a_negative", level = 4, value = -11.5})
+expect(changed, "negative decimal from an unlisted skill can be overridden")
+equal(genericRead.values.byAbility.test_unlisted_kv.fields[2].levelValues[4].value, -11.5, "returns the exact negative value")
+expect(generic("values-generic-small", "set", {field = "b_tiny", level = 2, value = 1.26e-12}), "small numeric values remain precise")
+local paged, second = generic("values-generic-page", "select", {page = 2})
+expect(paged and second.values.page == 2, "long abilities can select another page")
+local last = second.values.byAbility.test_unlisted_kv.fields
+expect(not last[#last].readonly and last[#last].status == "display", "tooltip numbers are editable and marked as display values")
+expect(generic("values-tooltip-write", "set", {field = "self_movespeed_tooltip", level = 4, value = 10}), "tooltip field accepts writes")
+local beforeRemove = e.original
+expect(not e.module.RemoveNative("test_unlisted_kv", newSkill:entindex() + 1), "native removal rejects a stale instance")
+expect(e.module.BridgeRequest(e.capability, "remove-native", "remove_native", {ability = "test_unlisted_kv", instance = newSkill:entindex()}), "current original can be removed in Hero Demo")
+equal(e.hero:FindAbilityByName("test_unlisted_kv"), nil, "target is gone")
+equal(e.hero:FindAbilityByName(beforeRemove.name), beforeRemove, "unrelated original survives")
+expect(not generic("values-unknown-kv", "set", {field = "unknown", level = 1, value = 3}), "unknown values reject writes")
+expect(valuesRequest("values-set-again", "set", 300), "can set after reset")
+local valueTick = e.timers["CurrentSkillEditor:SkillValues"].callback
+e.map = "dota"
+equal(valueTick(), nil, "leaving Hero Demo tears down the numeric modifier")
+expect(kvMod.removed, "the plugin removes only its own modifier")
+expect(not valuesRequest("values-refused", "on"), "values remain denied outside Hero Demo")
+_G.DoIncludeScript, _G.__current_skill_values_v1 = nil, nil
 _G.print = output
 output("CURRENT_SKILL_EDITOR_MOCK_PASS assertions=" .. assertions)

@@ -37,9 +37,35 @@
                 <Panel id="OwnedSkills" class="OwnedSkills" />
                 <Label id="OwnedEmpty" class="EmptyLabel" text="尚未添加技能。下方选择后添加。" />
                 <Button class="NativeToggle" onactivate="CurrentAbilityEditor.ToggleNative()">
-                    <Label id="NativeSummary" text="原技能与天赋 · 只读" />
+                    <Label id="NativeSummary" text="原技能与天赋" />
                 </Button>
                 <Panel id="NativeSkills" class="NativeSkills" />
+                <Button id="ValuesDrawer" class="NativeToggle" onactivate="CurrentAbilityEditor.ToggleValuesDrawer()"><Label text="试玩技能数值" /></Button>
+                <Panel id="ValuesTools" class="ValuesTools">
+                    <Button id="ValuesToggle" class="QuietButton" onactivate="CurrentAbilityEditor.ToggleValues()"><Label id="ValuesToggleLabel" text="启用数值插件" /></Button>
+                    <Panel id="ValueSkillRows" class="ValueChoices" />
+                    <Panel id="ValueLevelRows" class="ValueChoices" />
+                    <Panel id="ValuePages" class="Pagination">
+                        <Button id="ValuePrevious" class="QuietButton" onactivate="CurrentAbilityEditor.ValuePage(-1)"><Label text="上一页" /></Button>
+                        <Label id="ValuePageText" class="PageLabel" text="1 / 1" />
+                        <Button id="ValueNext" class="QuietButton" onactivate="CurrentAbilityEditor.ValuePage(1)"><Label text="下一页" /></Button>
+                    </Panel>
+                    <Panel id="ValueFields" class="ValueFields" />
+                    <Label id="ValuesMessage" class="SearchHelp" text="" />
+                </Panel>
+                <Button class="NativeToggle" onactivate="CurrentAbilityEditor.ToggleColors()"><Label text="试玩调色 · 模型与光效" /></Button>
+                <Panel id="ColorTools" class="ColorTools">
+                    <Label class="SearchHelp" text="模型染色可恢复；光效为独立颜色预览。" />
+                    <Panel class="ColorPickerRow"><Panel id="ColorSwatch" class="ColorSwatch" /><TextEntry id="ColorHex" class="ColorHex" text="#5abeff" maxchars="7" ontextentrysubmit="CurrentAbilityEditor.ColorHexChanged()" /><DropDown id="ColorTarget" class="ColorTarget"><Label id="all" text="本体与饰品" /><Label id="hero" text="英雄本体" /><Label id="wearables" text="武器与饰品" /></DropDown></Panel>
+                    <Panel class="ColorSliderRow"><Label text="R" /><Slider id="ColorR" class="HorizontalSlider" direction="horizontal" min="0" max="1" value="0.35294" onvaluechanged="CurrentAbilityEditor.ColorChanged()" /><Label id="ColorRValue" text="90" /></Panel>
+                    <Panel class="ColorSliderRow"><Label text="G" /><Slider id="ColorG" class="HorizontalSlider" direction="horizontal" min="0" max="1" value="0.74510" onvaluechanged="CurrentAbilityEditor.ColorChanged()" /><Label id="ColorGValue" text="190" /></Panel>
+                    <Panel class="ColorSliderRow"><Label text="B" /><Slider id="ColorB" class="HorizontalSlider" direction="horizontal" min="0" max="1" value="1" onvaluechanged="CurrentAbilityEditor.ColorChanged()" /><Label id="ColorBValue" text="255" /></Panel>
+                    <Panel class="ColorButtonRow"><Button id="ColorTint" class="QuietButton" onactivate="CurrentAbilityEditor.ColorOperation('tint')"><Label text="染色模型" /></Button><Button id="ColorPreview" class="QuietButton" onactivate="CurrentAbilityEditor.ColorOperation('preview')"><Label text="预览光效" /></Button><Button id="ColorStop" class="QuietButton" onactivate="CurrentAbilityEditor.ColorOperation('stop')"><Label text="停止光效" /></Button><Button id="ColorReset" class="QuietButton" onactivate="CurrentAbilityEditor.ColorOperation('reset')"><Label text="恢复原色" /></Button></Panel>
+                    <Label id="ColorStatus" class="SearchHelp" text="进入官方英雄试玩后启用。" />
+                    <Label id="ColorMessage" class="SearchHelp" text="" />
+                    <Panel class="ColorButtonRow"><Button id="SkillColorToggle" class="QuietButton" onactivate="CurrentAbilityEditor.ToggleSkillColor()"><Label id="SkillColorToggleText" text="开启技能调色" /></Button></Panel>
+                    <Label id="SkillColorStatus" class="SearchHelp" text="" />
+                </Panel>
                 <Panel class="DirectoryHeader">
                     <Label class="SectionCaption" text="本版本技能目录" />
                     <Label id="CatalogCount" class="MutedLabel" text="等待目录" />
@@ -78,7 +104,7 @@
                 <Panel id="StatusBlock" class="StatusBlock">
                     <Label id="OperationStatus" class="OperationStatus" text="正在请求服务器状态…" />
                 </Panel>
-                <Label class="EditorFootnote" text="仅本地房主与作弊模式；原技能与天赋只读。复杂效果需实测。" />
+                <Label class="EditorFootnote" text="仅本地房主与作弊模式。技能等级编辑限本工具添加的技能。" />
             </Panel>
         </Panel>
     </Panel>

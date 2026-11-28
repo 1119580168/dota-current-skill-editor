@@ -30,6 +30,7 @@ local RESPONSE = "current_skill_ui_state"
 local HUD = "current_skill_editor"
 local LAYOUT = "file://{resources}/layout/custom_game/current_ability_editor.xml"
 local directory, ordered, heroDefinitions = nil, nil, nil
+local valueDefinitions, loadDirectory = {}, nil
 local localizedSearch = {}
 local ownedByHero, cachedHeroes, registered = {}, {}, {}
 local pending, listener, panelHost, panelMap = nil, nil, nil, nil
@@ -211,6 +212,535 @@ local function nativeDemo(ctx)
         and type(ctx.map) == "string" and ctx.map:match("^hero_demo_") ~= nil
 end
 
+local valuesLoadAttempted = false
+local function valuesPlugin(ctx)
+    if not valuesLoadAttempted and nativeDemo(ctx) and type(DoIncludeScript) == "function" then
+        valuesLoadAttempted = true
+        pcall(DoIncludeScript, "current_skill_values_v1.lua", _G)
+    end
+    local plugin = _G.__current_skill_values_v1
+    if plugin and plugin.Configure then plugin.Configure(valueDefinitions) end
+    return plugin
+end
+
+local function applySkillValues(ctx, args)
+    if not nativeDemo(ctx) then return false, "技能数值仅在官方英雄试玩开放。" end
+    if pending then return false, "请等待技能资源预载完成。" end
+    local loaded, reason = loadDirectory()
+    if not loaded then return false, reason end
+    local plugin = valuesPlugin(ctx)
+    if not plugin then return false, "技能数值插件未加载。" end
+    local ok, message = plugin.Apply(ctx, args, function() return context(false) end, contextThink)
+    if ok then revision = revision + 1 end
+    return ok, message
+end
+
+-- Visual edits are a separate, demo-only feature. Exact entity handles and
+-- readback colors form reversible leases; never restore over another writer.
+local visual = { palette = { r = 90, g = 190, b = 255 }, records = {}, particle = nil, ctx = nil, timer = false, generation = 0, warmup = "cold", warmupToken = 0, wantPreview = false }
+local visualNotify
+local VISUAL_PARTICLE = "particles/chronicle/current_color_preview.vpcf"
+local SKILL_DIRECTORY = "particles/omg/native_skill_vfx/juggernaut/"
+local FURY, WARD = "juggernaut_blade_fury", "juggernaut_healing_ward"
+local BLADEFORM, OMNI, STORM = "juggernaut_bladeform", "juggernaut_omni_slash", "storm_spirit_ball_lightning"
+local OMNI_MODIFIER = "modifier_juggernaut_omnislash"
+local ATTACK_LISTENER = "modifier_current_skill_color_listener"
+local SKILL_LABELS = { [FURY] = "剑刃风暴", [WARD] = "治疗守卫", [BLADEFORM] = "剑心", [OMNI] = "无敌斩", [STORM] = "球状闪电" }
+local BASE_COLOR_SKILLS, EXTENDED_COLOR_SKILLS = { FURY, WARD }, { FURY, WARD, BLADEFORM, OMNI, STORM }
+local skillVisual = { enabled = false, sessions = {}, candidates = {}, timer = 0, pack = nil, listener = nil, ctx = nil }
+
+local function skillPackAvailable()
+    if skillVisual.pack == nil then
+        local pack = runtimeKV("scripts/npc/current_skill_particles_v1.txt", "CurrentSkillParticles")
+        skillVisual.pack = pack ~= nil and tonumber(pack.Juggernaut) == 1
+        skillVisual.extended = skillVisual.pack and tonumber(pack.Extended) == 1
+    end
+    return skillVisual.pack
+end
+
+local function skillAbility(hero, name)
+    local ok, ability = call(hero, "FindAbilityByName", name)
+    return ok and valid(ability) and ability or nil
+end
+
+local function colorSkills(hero)
+    local abilities, names = {}, {}
+    for _, name in ipairs(skillVisual.extended and EXTENDED_COLOR_SKILLS or BASE_COLOR_SKILLS) do
+        local ability = skillAbility(hero, name)
+        if ability then
+            abilities[name] = ability
+            table.insert(names, SKILL_LABELS[name])
+        end
+    end
+    return abilities, table.concat(names, " / ")
+end
+
+local function skillModifier(hero, name)
+    local ok, modifier = call(hero, "FindModifierByName", name)
+    return ok and valid(modifier) and modifier or nil
+end
+
+local function omniModifier(hero, ability)
+    if not ability then return nil end
+    local modifier = skillModifier(hero, OMNI_MODIFIER)
+    local ok, source = call(modifier, "GetAbility")
+    return ok and source == ability and modifier or nil
+end
+
+local function paintSkillParticle(id, rgb, skill)
+    local storm = skill == STORM
+    local first = storm and 60 or 56
+    for offset = 0, 3 do
+        local brightness = offset == 3 and (storm and 0.22 or 0.35) or (offset == 2 and 0.85 or 1)
+        if not call(ParticleManager, "SetParticleControl", id, first + offset,
+            Vector(rgb.r * brightness, rgb.g * brightness, rgb.b * brightness)) then return false end
+    end
+    return true
+end
+
+local function removeSkillParticle(id)
+    call(ParticleManager, "DestroyParticle", id, true)
+    call(ParticleManager, "ReleaseParticleIndex", id)
+end
+
+local function clearSkillVisuals()
+    skillVisual.enabled, skillVisual.candidates, skillVisual.ctx = false, {}, nil
+    skillVisual.timer = skillVisual.timer + 1
+    if valid(skillVisual.attackListener) then call(skillVisual.attackListener, "Destroy") end
+    skillVisual.attackListener, skillVisual.omniPosition, skillVisual.omniCast = nil, nil, nil
+    for key, session in pairs(skillVisual.sessions) do
+        removeSkillParticle(session.id)
+        skillVisual.sessions[key] = nil
+    end
+end
+
+local function startSkillParticle(key, skill, entity, ability, effect, point0, point1)
+    local name = effect or skill
+    local path = SKILL_DIRECTORY .. name .. ".vpcf"
+    if skill == STORM then
+        path = "particles/omg/storm_spirit/ball_lightning_adaptive/ball_lightning_adaptive.vpcf"
+    elseif skill == BLADEFORM then
+        path = SKILL_DIRECTORY .. "jugg_agility_boost.vpcf"
+    end
+    local follow = PATTACH_ABSORIGIN_FOLLOW or 1
+    local world = point0 ~= nil
+    local owner = entity
+    if world then owner = nil end
+    local ok, id = call(ParticleManager, "CreateParticle", path, world and (PATTACH_WORLDORIGIN or 0) or follow, owner)
+    if not ok or type(id) ~= "number" or id < 0 then return false end
+    if name == FURY then
+        local radiusOK, radius = call(ability, "GetSpecialValueFor", "blade_fury_radius")
+        if not radiusOK or type(radius) ~= "number" or not (radius > 0 and radius < math.huge) then radius = 260 end
+        call(ParticleManager, "SetParticleControl", id, 5, Vector(radius, 1, 1))
+    elseif name == WARD then
+        local originOK, origin = call(entity, "GetAbsOrigin")
+        if originOK then
+            call(ParticleManager, "SetParticleControlEnt", id, 2, entity, PATTACH_POINT_FOLLOW or 4, "flame_attachment", origin, true)
+        end
+    elseif skill == BLADEFORM or skill == STORM then
+        local originOK, origin = call(entity, "GetAbsOrigin")
+        if originOK then
+            if skill == BLADEFORM then
+                call(ParticleManager, "SetParticleControlEnt", id, 0, entity, PATTACH_POINT_FOLLOW or 4, "attach_hitloc", origin, true)
+                call(ParticleManager, "SetParticleControl", id, 1, Vector(1, 0, 0))
+            else
+                for point = 0, 1 do
+                    call(ParticleManager, "SetParticleControlEnt", id, point, entity, follow, "", origin, true)
+                end
+            end
+        end
+    elseif world then
+        call(ParticleManager, "SetParticleControl", id, 0, point0)
+        if point1 then call(ParticleManager, "SetParticleControl", id, 1, point1) end
+    end
+    if not paintSkillParticle(id, visual.palette, skill) then removeSkillParticle(id) return false end
+    skillVisual.sessions[key] = { id = id, entity = entity, ability = ability, skill = skill,
+        remaining = skill == OMNI and 0.8 or (effect and 1.6 or nil) }
+    return true
+end
+
+local function wardOwnedBy(unit, ctx)
+    local ownerOK, owner = call(unit, "GetOwner")
+    if ownerOK and valid(owner) then return owner == ctx.hero or owner == ctx.host end
+    local idOK, id = call(unit, "GetPlayerOwnerID")
+    return idOK and id == ctx.playerID
+end
+
+local function watchSkillSummons()
+    if skillVisual.listener ~= nil then return true end
+    if type(ListenToGameEvent) ~= "function" or type(EntIndexToHScript) ~= "function" then return false end
+    local ok, listener = pcall(ListenToGameEvent, "npc_spawned", function(event)
+        if not skillVisual.enabled or type(event) ~= "table" then return end
+        local index = integer(event.entindex, 1, 1000000)
+        if not index then return end
+        local resolved, unit = pcall(EntIndexToHScript, index)
+        if not resolved or not valid(unit) then return end
+        local named, name = call(unit, "GetUnitName")
+        if named and name == "npc_dota_juggernaut_healing_ward" and not skillVisual.sessions[unit] then
+            skillVisual.candidates[unit] = 8
+        end
+    end, nil)
+    if ok and listener ~= nil then skillVisual.listener = listener return true end
+    return false
+end
+
+local function tickSkillParticles(ctx)
+    local changed = false
+    local abilities = colorSkills(ctx.hero)
+    local ward = abilities[WARD]
+    local active = {}
+    local modifierOK, hasFury = call(ctx.hero, "HasModifier", "modifier_juggernaut_blade_fury")
+    active[FURY] = modifierOK and hasFury == true
+    if skillVisual.extended then
+        local stacksOK, stacks = call(skillModifier(ctx.hero, "modifier_juggernaut_bladeform"), "GetStackCount")
+        active[BLADEFORM] = stacksOK and type(stacks) == "number" and stacks >= 1
+        local stormOK, hasStorm = call(ctx.hero, "HasModifier", "modifier_storm_spirit_ball_lightning")
+        active[STORM] = stormOK and hasStorm == true
+        if not omniModifier(ctx.hero, abilities[OMNI]) then
+            local originOK, origin = call(ctx.hero, "GetAbsOrigin")
+            skillVisual.omniPosition, skillVisual.omniCast = originOK and origin or nil, nil
+        end
+    end
+    for key, session in pairs(skillVisual.sessions) do
+        local aliveOK, alive = call(session.entity, "IsAlive")
+        if session.remaining then session.remaining = session.remaining - 0.05 end
+        if abilities[session.skill] ~= session.ability or not valid(session.entity)
+            or (session.skill ~= OMNI and aliveOK and not alive)
+            or (active[session.skill] == false) or (session.remaining and session.remaining <= 0) then
+            removeSkillParticle(session.id)
+            skillVisual.sessions[key] = nil
+            changed = true
+        end
+    end
+    local aliveOK, alive = call(ctx.hero, "IsAlive")
+    for skill, running in pairs(active) do
+        if running and abilities[skill] and (not aliveOK or alive) and not skillVisual.sessions[skill] then
+            changed = startSkillParticle(skill, skill, ctx.hero, abilities[skill]) or changed
+        end
+    end
+    for unit, tries in pairs(skillVisual.candidates) do
+        local aliveOK, alive = call(unit, "IsAlive")
+        if not ward or not valid(unit) or not aliveOK or not alive or tries <= 0 then
+            skillVisual.candidates[unit] = nil
+        elseif wardOwnedBy(unit, ctx) then
+            skillVisual.candidates[unit] = nil
+            if startSkillParticle(unit, WARD, unit, ward) then
+                local originOK, origin = call(unit, "GetAbsOrigin")
+                if originOK then startSkillParticle({}, WARD, unit, ward, WARD .. "_eruption", origin) end
+                changed = true
+            end
+        else
+            skillVisual.candidates[unit] = tries - 1
+        end
+    end
+    if changed then revision = revision + 1 end
+end
+
+local function colorEventHero()
+    if not skillVisual.enabled or visual.warmup ~= "ready" then return nil end
+    local ctx = context(false)
+    if nativeDemo(ctx) and ctx.hero == skillVisual.ctx.hero and ctx.map == skillVisual.ctx.map then return ctx.hero end
+end
+
+function M.OnSkillColorOmniStart(event)
+    local hero = colorEventHero()
+    if not hero or event.unit ~= hero then return end
+    local ok, name = call(event.added_buff, "GetName")
+    if not ok or name ~= OMNI_MODIFIER then return end
+    local ability = skillAbility(hero, OMNI)
+    local sourceOK, source = call(event.added_buff, "GetAbility")
+    if not sourceOK or not ability or source ~= ability then return end
+    local originOK, origin = call(hero, "GetAbsOrigin")
+    if originOK then skillVisual.omniPosition, skillVisual.omniCast = origin, event.added_buff end
+end
+
+function M.OnSkillColorAttack(event)
+    local hero = colorEventHero()
+    if not hero or event.attacker ~= hero or not valid(event.target) then return end
+    local ability = skillAbility(hero, OMNI)
+    local modifier = omniModifier(hero, ability)
+    if not modifier then return end
+    local originOK, origin = call(hero, "GetAbsOrigin")
+    local previous = skillVisual.omniPosition
+    local changed = startSkillParticle({}, OMNI, event.target, ability, "juggernaut_omni_slash_jugg")
+    if originOK then
+        if previous and (not skillVisual.omniCast or skillVisual.omniCast == modifier)
+            and ((origin.x - previous.x)^2 + (origin.y - previous.y)^2 >= 256) then
+            changed = startSkillParticle({}, OMNI, hero, ability, "juggernaut_omni_slash_trail",
+                Vector(previous.x, previous.y, previous.z + 64), Vector(origin.x, origin.y, origin.z + 64)) or changed
+        end
+        skillVisual.omniPosition, skillVisual.omniCast = origin, modifier
+    end
+    if changed then revision = revision + 1 end
+end
+
+local function enableSkillParticles(ctx)
+    if not skillPackAvailable() then return false, "未准备 OMG15 技能粒子资源。" end
+    local abilities = colorSkills(ctx.hero)
+    if next(abilities) == nil then return false, "当前英雄没有支持调色的技能。" end
+    if skillVisual.enabled and skillVisual.ctx.hero == ctx.hero then return true, "技能调色已开启。" end
+    clearSkillVisuals()
+    if abilities[WARD] and not watchSkillSummons() then return false, "无法监听治疗守卫召唤。" end
+    if abilities[OMNI] then
+        if type(LinkLuaModifier) ~= "function"
+            or not pcall(LinkLuaModifier, ATTACK_LISTENER, ATTACK_LISTENER .. ".lua", LUA_MODIFIER_MOTION_NONE or 0) then
+            return false, "无法注册无敌斩特效监听。"
+        end
+        local attached, listener = call(ctx.hero, "AddNewModifier", ctx.hero, nil, ATTACK_LISTENER, {})
+        if not attached or not valid(listener) then return false, "无法启动无敌斩特效监听。" end
+        skillVisual.attackListener = listener
+    end
+    skillVisual.enabled, skillVisual.ctx = true, ctx
+    local token = skillVisual.timer
+    local ok = contextThink(ctx, "CurrentSkillEditor:SkillColor", function()
+        if token ~= skillVisual.timer then return nil end
+        local current = context(false)
+        if not nativeDemo(current) or current.hero ~= ctx.hero or current.map ~= ctx.map then
+            clearSkillVisuals()
+            return nil
+        end
+        if visual.warmup == "ready" then tickSkillParticles(current) end
+        return 0.05
+    end, 0.05)
+    if not ok then clearSkillVisuals() return false, "无法启动技能调色监听。" end
+    return true, "技能调色已开启。施放技能或触发先天效果查看颜色。"
+end
+local function colorRead(entity)
+    local ok, value = call(entity, "GetRenderColor")
+    if not ok or value == nil then return nil end
+    local readOK, result = pcall(function()
+        return { r = integer(value.x, 0, 255), g = integer(value.y, 0, 255), b = integer(value.z, 0, 255) }
+    end)
+    if not readOK or not result.r or not result.g or not result.b then return nil end
+    return result
+end
+local function sameColor(a, b)
+    return a and b and a.r == b.r and a.g == b.g and a.b == b.b
+end
+local function colorWrite(entity, rgb)
+    local ok = call(entity, "SetRenderColor", rgb.r, rgb.g, rgb.b)
+    return ok and sameColor(colorRead(entity), rgb)
+end
+local function stopVisualParticle()
+    if visual.particle == nil then return true end
+    local id = visual.particle
+    local destroyed = call(ParticleManager, "DestroyParticle", id, true)
+    if not destroyed then return false end
+    local released = call(ParticleManager, "ReleaseParticleIndex", id)
+    if released then visual.particle = nil end
+    return released
+end
+local function restoreVisualColors()
+    local conflicts = 0
+    for entity, record in pairs(visual.records) do
+        if not valid(entity) then visual.records[entity] = nil
+        elseif sameColor(colorRead(entity), record.last) then
+            if colorWrite(entity, record.original) then visual.records[entity] = nil else conflicts = conflicts + 1 end
+        else
+            -- Relinquish a changed entity without overwriting its new color.
+            visual.records[entity] = nil
+            conflicts = conflicts + 1
+        end
+    end
+    return conflicts
+end
+local function visualEntities(ctx, target)
+    local entities = {}
+    if target == "hero" or target == "all" then table.insert(entities, ctx.hero) end
+    if target == "wearables" or target == "all" then
+        local ok, child = call(ctx.hero, "FirstMoveChild")
+        local seen, count = {}, 0
+        while ok and valid(child) and not seen[child] and count < 64 do
+            seen[child], count = true, count + 1
+            local classOK, class = call(child, "GetClassname")
+            local ownerOK, owner = call(child, "GetOwner")
+            if classOK and (class == "dota_item_wearable" or (class == "prop_dynamic" and ownerOK and owner == ctx.hero)) then
+                table.insert(entities, child)
+            end
+            ok, child = call(child, "NextMovePeer")
+        end
+    end
+    return entities
+end
+local function visualState(ctx)
+    local count = 0
+    for entity in pairs(visual.records) do if valid(entity) then count = count + 1 end end
+    local supported = nativeDemo(ctx)
+    local skillCount = 0
+    for _ in pairs(skillVisual.sessions) do skillCount = skillCount + 1 end
+    local pack = supported and skillPackAvailable()
+    local names = ""
+    if pack then
+        local _, supportedNames = colorSkills(ctx.hero)
+        names = supportedNames
+    end
+    return { protocol = 1, supported = supported,
+        reason = supported and "" or "调色首版仅支持官方英雄试玩。",
+        palette = visual.palette, tinted = count, preview = visual.particle ~= nil,
+        warmup = visual.warmup, loading = visual.warmup == "loading",
+        wearableCount = supported and #visualEntities(ctx, "wearables") or 0,
+        skillColor = { available = names ~= "", pack = pack, enabled = skillVisual.enabled and skillVisual.ctx.hero == (ctx and ctx.hero),
+            active = skillCount, names = names, warmup = visual.warmup } }
+end
+local function visualParticleColor(rgb)
+    if visual.particle == nil then return true end
+    if type(Vector) ~= "function" then return false end
+    return call(ParticleManager, "SetParticleControl", visual.particle, 60, Vector(rgb.r, rgb.g, rgb.b))
+end
+local function armVisualTimer(ctx)
+    if visual.timer then return true end
+    visual.generation = visual.generation + 1
+    local epoch = visual.generation
+    local ok = contextThink(ctx, "CurrentSkillEditor:VisualLease", function()
+        if epoch ~= visual.generation then return nil end
+        local current = context(false)
+        if not current or not nativeDemo(current) or current.hero ~= ctx.hero or current.map ~= ctx.map then
+            visual.wantPreview = false
+            stopVisualParticle()
+            restoreVisualColors()
+            visual.ctx, visual.timer = nil, false
+            revision = revision + 1
+            return nil
+        end
+        local aliveOK, alive = call(current.hero, "IsAlive")
+        if aliveOK and not alive then visual.wantPreview = false if visual.particle ~= nil then stopVisualParticle() revision = revision + 1 end end
+        if visual.particle == nil and next(visual.records) == nil and not visual.wantPreview then visual.timer = false return nil end
+        return 0.2
+    end, 0.2)
+    visual.timer = ok
+    return ok
+end
+function M.Visual(args, rpcContext, warmOnly)
+    local ctx, reason = resolveContext(rpcContext)
+    if not ctx then return false, reason end
+    if not nativeDemo(ctx) then return false, "调色首版仅支持官方英雄试玩。" end
+    if pending then return false, "请等待技能资源预载完成后调色。" end
+    if type(args) ~= "table" then return false, "调色参数无效。" end
+    local op = args.op
+    if op ~= "tint" and op ~= "color" and op ~= "preview" and op ~= "stop" and op ~= "reset"
+        and op ~= "skills_on" and op ~= "skills_off" then return false, "未知调色操作。" end
+    local allowed = { op = true, action = true, requestId = true, PlayerID = true }
+    if op == "tint" then allowed.target = true end
+    if op == "tint" or op == "color" or op == "preview" then allowed.r, allowed.g, allowed.b = true, true, true end
+    for key in pairs(args) do if not allowed[key] then return false, "调色参数字段无效：" .. tostring(key) end end
+    if op == "skills_off" then
+        clearSkillVisuals()
+        revision = revision + 1
+        return true, "技能调色已关闭。"
+    end
+    if op == "skills_on" then
+        local enabled, message = enableSkillParticles(ctx)
+        if not enabled then return false, message end
+        local rgb = visual.palette
+        local warmed, reason = M.Visual({ op = "preview", r = rgb.r, g = rgb.g, b = rgb.b }, ctx, true)
+        if not warmed then clearSkillVisuals() return false, reason end
+        revision = revision + 1
+        return true, visual.warmup == "ready" and message or "正在预载技能粒子，完成后即可触发效果。"
+    end
+    if visual.ctx and visual.ctx.hero ~= ctx.hero then
+        visual.wantPreview = false
+        stopVisualParticle() restoreVisualColors() visual.ctx = nil
+        visual.timer = false visual.generation = visual.generation + 1
+    end
+    if op == "stop" or op == "reset" then
+        if op == "reset" then clearSkillVisuals() end
+        visual.wantPreview = false
+        local stopped = stopVisualParticle()
+        local conflicts = op == "reset" and restoreVisualColors() or 0
+        revision = revision + 1
+        if not stopped then return false, "光效清理未完成，请重试恢复。" end
+        if conflicts > 0 then return false, "部分实体颜色被其他系统更改或恢复失败；没有覆盖外部更改。" end
+        return true, op == "reset" and "已停止光效，并恢复工具记录的模型原色。" or "光效预览已停止。"
+    end
+    local rgb = { r = integer(args.r, 0, 255), g = integer(args.g, 0, 255), b = integer(args.b, 0, 255) }
+    if not rgb.r or not rgb.g or not rgb.b then return false, "RGB 必须为 0–255 的整数。" end
+    if op == "tint" and args.target ~= "hero" and args.target ~= "wearables" and args.target ~= "all" then return false, "模型范围无效。" end
+    if not armVisualTimer(ctx) then return false, "无法安排调色恢复检查。" end
+    visual.ctx = ctx
+    if op == "preview" then
+        if visual.particle == nil then
+            if not warmOnly then
+                visual.wantPreview = true
+                visual.palette = rgb
+            end
+            if visual.warmup ~= "ready" then
+                if visual.warmup == "loading" then return true, "光效资源正在异步预载。" end
+                if type(PrecacheUnitFromTableAsync) ~= "function" then visual.wantPreview = false return false, "此环境缺少资源表异步预载接口。" end
+                visual.warmup, visual.warmupToken = "loading", visual.warmupToken + 1
+                local token = visual.warmupToken
+                local started, cacheReason = pcall(PrecacheUnitFromTableAsync,
+                    { MapUnitName = "npc_dota_creep_goodguys_melee", vscripts = "current_color_precache_v1.lua" },
+                    function()
+                        if token ~= visual.warmupToken then return end
+                        visual.warmup = "ready"
+                        local current = context(false)
+                        local success, message = true, "光效资源异步预载已完成。"
+                        if visual.wantPreview and current and nativeDemo(current) and current.hero == ctx.hero and current.map == ctx.map then
+                            success, message = M.Visual({ op = "preview", r = visual.palette.r, g = visual.palette.g, b = visual.palette.b }, current)
+                        end
+                        revision = revision + 1
+                        if visualNotify then visualNotify(ctx.host, success, message) end
+                    end)
+                if not started then visual.warmup, visual.wantPreview = "failed", false return false, "试玩粒子预载失败：" .. tostring(cacheReason) end
+                local timed = contextThink(ctx, "CurrentSkillEditor:VisualPrecacheTimeout", function()
+                    if token == visual.warmupToken and visual.warmup == "loading" then
+                        visual.warmup, visual.wantPreview = "failed", false
+                        visual.warmupToken = visual.warmupToken + 1
+                        clearSkillVisuals()
+                        revision = revision + 1
+                        if visualNotify then visualNotify(ctx.host, false, "光效资源异步预载超时。") end
+                    end
+                    return nil
+                end, 15)
+                if not timed then visual.warmup, visual.wantPreview = "failed", false visual.warmupToken = visual.warmupToken + 1 return false, "无法安排光效预载超时保护。" end
+                revision = revision + 1
+                return true, "正在异步预载光效；完成后自动开始预览。"
+            end
+            if warmOnly then return true end
+            local created, id = call(ParticleManager, "CreateParticle", VISUAL_PARTICLE, PATTACH_ABSORIGIN_FOLLOW or 1, ctx.hero)
+            if not created or type(id) ~= "number" or id < 0 then return false, "未能创建光效预览。" end
+            visual.particle = id
+            local positionOK, position = call(ctx.hero, "GetAbsOrigin")
+            if positionOK then
+                call(ParticleManager, "SetParticleControlEnt", id, 0, ctx.hero, PATTACH_ABSORIGIN_FOLLOW or 1, "", position, true)
+            end
+        end
+        if warmOnly then return true end
+        if not visualParticleColor(rgb) then stopVisualParticle() return false, "光效颜色控制失败。" end
+    end
+    local entities = op == "tint" and visualEntities(ctx, args.target) or {}
+    if op == "tint" and #entities == 0 then return false, "当前英雄没有可识别的目标模型实体。" end
+    if op == "color" or op == "preview" then for entity in pairs(visual.records) do if valid(entity) then table.insert(entities, entity) end end end
+    local planned = {}
+    for _, entity in ipairs(entities) do
+        local current = colorRead(entity)
+        local record = visual.records[entity]
+        if not current then return false, "目标模型缺少可回读的染色接口。" end
+        if record and not sameColor(current, record.last) then return false, "模型颜色已被其他系统更改，请先恢复工具状态。" end
+        table.insert(planned, { entity = entity, before = current, record = record })
+    end
+    local written = {}
+    for _, row in ipairs(planned) do
+        -- Include a throwing/partially successful setter in rollback too.
+        table.insert(written, row)
+        if not colorWrite(row.entity, rgb) then
+            for _, previous in ipairs(written) do
+                if sameColor(colorRead(previous.entity), rgb) then colorWrite(previous.entity, previous.before) end
+            end
+            return false, "模型染色读回失败；已尝试恢复本次写入。"
+        end
+    end
+    for _, row in ipairs(planned) do
+        visual.records[row.entity] = { original = row.record and row.record.original or row.before, last = rgb }
+    end
+    if not visualParticleColor(rgb) then return false, "模型颜色已读回，但光效颜色控制失败。" end
+    visual.palette = rgb
+    for _, session in pairs(skillVisual.sessions) do paintSkillParticle(session.id, rgb, session.skill) end
+    revision = revision + 1
+    log("VISUAL", op .. " models=" .. #planned .. " preview=" .. tostring(visual.particle ~= nil))
+    return true, op == "preview" and "光效预览已创建；实际显示请在游戏中确认。" or "颜色已由游戏回读。"
+end
+
 local function nativePanelSupport(ctx)
     local unavailable = { supported = false, kind = "desktop", reason = "普通比赛使用桌面面板；尚未核实原生游廊界面环境。" }
     if ctx == nil then
@@ -256,7 +786,8 @@ end
 
 local function jsonEncode(value)
     local chunks, bytes, nodes = {}, 0, 0
-    local arrayFields = { skills = true, items = true, associatedAbilities = true, sourceHeroes = true }
+    local arrayFields = { skills = true, items = true, associatedAbilities = true, sourceHeroes = true,
+        fields = true, levelValues = true }
     local function append(chunk)
         bytes = bytes + #chunk
         if bytes > 60000 then error("bridge reply exceeds 60000 bytes") end
@@ -335,7 +866,7 @@ local function complexFamily(name)
     return false
 end
 
-local function loadDirectory()
+loadDirectory = function()
     if directory then return true end
     local abilities = runtimeKV("scripts/npc/npc_abilities.txt", "DOTAAbilities")
     local heroes = runtimeKV("scripts/npc/npc_heroes.txt", "DOTAHeroes")
@@ -463,6 +994,9 @@ local function loadDirectory()
         table.insert(ordered, name)
     end
     -- Hero definitions win over legacy/shared stubs with the same name.
+    for name, definition in pairs(items) do valueDefinitions[name] = definition end
+    for name, definition in pairs(abilities) do valueDefinitions[name] = definition end
+    for name, definition in pairs(heroAbilities) do valueDefinitions[name] = definition end
     for name, definition in pairs(heroAbilities) do addDefinition(name, definition, false) end
     for name, definition in pairs(abilities) do addDefinition(name, definition, false) end
     for name, definition in pairs(items) do addDefinition(name, definition, true) end
@@ -569,12 +1103,15 @@ local function state(requestId, success, errorMessage)
         error = errorMessage or "", revision = revision, hero = { name = "", unitName = "" }, skills = {} }
     local ctx = context(false)
     result.panel = panelState(ctx)
+    result.visual = visualState(ctx)
+    local values = valuesPlugin(ctx)
+    local snapshot = ctx and inspect(ctx.hero)
+    if values then result.values = values.Snapshot(ctx, snapshot and snapshot.slots) end
     if ctx then
         local _, name = call(ctx.hero, "GetUnitName")
         local facetOK, facet = call(ctx.hero, "GetHeroFacetID")
         result.hero = { name = tostring(name or ""), unitName = tostring(name or ""),
             facetID = facetOK and tonumber(facet) or nil, playerID = ctx.playerID, map = ctx.map }
-        local snapshot = inspect(ctx.hero)
         if snapshot then
             result.slotCount, result.emptySlots = snapshot.count, #snapshot.empty
             result.appendAvailable = snapshot.count < 64
@@ -582,9 +1119,12 @@ local function state(requestId, success, errorMessage)
                 local skill = snapshot.slots[index]
                 if skill then
                     local owned = ownedEntry(ctx.hero, skill.name) ~= nil
+                    local idOK, instance = call(skill.handle, "entindex")
+                    instance = idOK and integer(instance, 1, 2147483647) or nil
                     table.insert(result.skills, { name = skill.name, index = skill.index, level = skill.level,
                         maxLevel = skill.maxLevel, hidden = skill.hidden, active = skill.active,
                         owned = owned, readonly = not owned,
+                        removeInstance = not owned and nativeDemo(ctx) and instance or nil,
                         innate = directory and directory[skill.name] and directory[skill.name].innate or false,
                         localizedName = directory and directory[skill.name] and directory[skill.name].localizedName or skill.name,
                         localizationToken = "#DOTA_Tooltip_ability_" .. skill.name })
@@ -608,6 +1148,7 @@ local function publish(host, requestId, success, reason)
     log(success and "OK" or "REFUSED", reason or "")
     return result
 end
+visualNotify = function(host, success, reason) return publish(host, "visual-ready", success, reason) end
 
 local function doAdd(ctx, entry, requestedLevel)
     local existsOK, existing = call(ctx.hero, "FindAbilityByName", entry.name)
@@ -800,6 +1341,51 @@ function M.Remove(name, rpcContext)
     return true, "新增实例已移除；持续效果和召唤物不做笼统清理。"
 end
 
+function M.RemoveNative(name, instance, rpcContext)
+    local ctx, reason = resolveContext(rpcContext)
+    if not ctx then return false, reason end
+    if not nativeDemo(ctx) then return false, "仅在官方英雄试玩中可以移除原生技能。" end
+    if pending then return false, "请先等待资源预载。" end
+    instance = integer(instance, 1, 2147483647)
+    if not instance or not abilityName(name) or ownedEntry(ctx.hero, name) then
+        return false, "当前原生技能不可移除。"
+    end
+    local before, inspectReason = inspect(ctx.hero)
+    if not before then return false, inspectReason end
+    local found, handle = call(ctx.hero, "FindAbilityByName", name)
+    local idOK, id = call(handle, "entindex")
+    if not found or not idOK or id ~= instance then return false, "技能实例已变更，请刷新后重试。" end
+    local matches = 0
+    for _, slot in pairs(before.slots) do
+        if slot.name == name and slot.handle == handle then matches = matches + 1
+        elseif slot.name == name then return false, "存在同名技能，无法确定移除目标。" end
+    end
+    if matches ~= 1 then return false, "原生技能槽位已变更，请刷新后重试。" end
+    local _, casting = call(handle, "IsInAbilityPhase")
+    local _, channeling = call(handle, "IsChanneling")
+    if casting == true or channeling == true then return false, "请等施法结束后再移除技能。" end
+    local intrinsic = {}
+    local named, modifierName = call(handle, "GetIntrinsicModifierName")
+    if named and type(modifierName) == "string" and modifierName ~= "" then
+        local read, modifiers = call(ctx.hero, "FindAllModifiersByName", modifierName)
+        if read and type(modifiers) == "table" then
+            for _, effect in pairs(modifiers) do
+                local linked, source = call(effect, "GetAbility")
+                if linked and source == handle then intrinsic[#intrinsic + 1] = effect end
+            end
+        end
+    end
+    call(ctx.hero, "RemoveAbility", name)
+    local readOK, remaining = call(ctx.hero, "FindAbilityByName", name)
+    if not readOK or remaining ~= nil then return false, "原生技能移除未获引擎确认。" end
+    for _, effect in ipairs(intrinsic) do if valid(effect) then call(effect, "Destroy") end end
+    revision = revision + 1
+    local intact, changedReason = preserved(ctx.hero, before, handle)
+    log("REMOVED_NATIVE", name)
+    if not intact then return true, "原生技能已移除。" .. changedReason .. "请检查关联技能。" end
+    return true, "原生技能已移除。重新进入试玩可恢复。"
+end
+
 function M.Search(options)
     local ctx, reason = context(true)
     if not ctx then return nil, reason end
@@ -961,11 +1547,17 @@ function M.BridgeRequest(capability, requestId, action, args)
         success, errorMessage = M.Add(args.ability, { level = args.level, allowRisk = args.allowRisk }, requestId, ctx)
     elseif action == "level" then success, errorMessage = M.Level(args.ability, args.level, ctx)
     elseif action == "remove" then success, errorMessage = M.Remove(args.ability, ctx)
+    elseif action == "remove_native" then success, errorMessage = M.RemoveNative(args.ability, args.instance, ctx)
     elseif action == "panel" then success, errorMessage = M.SetPanel(args.mode, ctx)
+    elseif action == "visual" then success, errorMessage = M.Visual(args, ctx)
+    elseif action == "values" then success, errorMessage = applySkillValues(ctx, args)
     elseif action == "close" then success, errorMessage = M.ClosePanel(ctx.host)
     else return refused("未知桥接动作。") end
     local result = state(requestId, success, errorMessage)
     bridgeReply(requestId, result)
+    if (action == "visual" or action == "values" or action == "remove_native") and panelHost == ctx.host then
+        call(CustomGameEventManager, "Send_ServerToPlayer", ctx.host, RESPONSE, result)
+    end
     if not pending or pending.requestId ~= requestId then bridgeRequests[requestId] = nil end
     return success, result
 end
@@ -1004,7 +1596,10 @@ function M.HandleRequest(source, payload)
     elseif action == "add" then ok, errorMessage = M.Add(payload.ability, payload, requestId, ctx)
     elseif action == "level" then ok, errorMessage = M.Level(payload.ability, payload.level, ctx)
     elseif action == "remove" then ok, errorMessage = M.Remove(payload.ability, ctx)
+    elseif action == "remove_native" then ok, errorMessage = M.RemoveNative(payload.ability, payload.instance, ctx)
     elseif action == "panel" then ok, errorMessage = M.SetPanel(payload.mode, ctx)
+    elseif action == "visual" then ok, errorMessage = M.Visual(payload, ctx)
+    elseif action == "values" then ok, errorMessage = applySkillValues(ctx, payload)
     else ok, errorMessage = false, "未知操作。" end
     publish(host, requestId, ok, errorMessage)
     return ok
@@ -1028,7 +1623,8 @@ function M.Register()
     local function consoleBridge(_, capability, requestId, action, a, b, c, d, ...)
         -- All variable input is data. Query text is hex to avoid the engine's
         -- UTF8 console tokenizer; this entry never evaluates Lua or JSON.
-        if select("#", ...) > 0 then return false, "too many bridge arguments" end
+        local hasExtra = (action == "visual" and a == "tint") or (action == "values" and a == "set")
+        if select("#", ...) > (hasExtra and 1 or 0) then return false, "too many bridge arguments" end
         local args = {}
         if action == "catalog" then
             if type(d) ~= "string" or (#d > 384) or (d ~= "-" and (#d % 2 ~= 0 or not d:match("^[a-fA-F0-9]+$"))) then
@@ -1047,10 +1643,35 @@ function M.Register()
         elseif action == "remove" then
             if optional(b) or optional(c) or optional(d) then return false, "too many remove arguments" end
             args.ability = a
+        elseif action == "remove_native" then
+            if optional(c) or optional(d) then return false, "too many native removal arguments" end
+            args.ability, args.instance = a, b
         elseif action == "panel" then
             if optional(b) or optional(c) or optional(d) then return false, "too many panel arguments" end
             if a ~= "open" and a ~= "close" then return false, "panel mode must be open or close" end
             args.mode = a
+        elseif action == "visual" then
+            args.op = a
+            if a == "tint" then
+                args.target, args.r, args.g, args.b = b, integer(c, 0, 255), integer(d, 0, 255), integer(select(1, ...), 0, 255)
+                if select("#", ...) > 1 then return false, "too many visual arguments" end
+            elseif a == "color" or a == "preview" then
+                args.r, args.g, args.b = integer(b, 0, 255), integer(c, 0, 255), integer(d, 0, 255)
+                if select("#", ...) > 0 then return false, "too many visual arguments" end
+            elseif a == "stop" or a == "reset" or a == "skills_on" or a == "skills_off" then
+                if optional(b) or optional(c) or optional(d) or select("#", ...) > 0 then return false, "too many visual arguments" end
+            else return false, "unknown visual operation" end
+        elseif action == "values" then
+            args.op = a
+            if a == "on" or a == "off" then
+                if optional(b) or optional(c) or optional(d) then return false, "too many values arguments" end
+            elseif a == "select" then
+                if optional(d) then return false, "too many select arguments" end
+                args.ability, args.page = b, c
+            elseif a == "set" or a == "reset" then
+                args.ability, args.field, args.level = b, c, d
+                if a == "set" then args.value = select(1, ...) end
+            else return false, "unknown values operation" end
         elseif action == "snapshot" or action == "close" then
             if optional(a) or optional(b) or optional(c) or optional(d) then return false, "too many bridge arguments" end
         end

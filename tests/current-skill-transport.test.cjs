@@ -726,3 +726,43 @@ test("failed adds and other operations with global pending are already final", a
     assert.equal(h.received.length, 1);
   }
 });
+test("visual commands enforce demo color grammar without paths or code", async (t) => {
+  const { api } = harness();
+  assert.equal(api.argumentsFor({ action: "visual", op: "tint", target: "all", r: 0, g: 128, b: 255 }), "visual tint all 0 128 255");
+  assert.equal(api.argumentsFor({ action: "visual", op: "preview", r: 255, g: 0, b: 90 }), "visual preview 255 0 90");
+  assert.equal(api.argumentsFor({ action: "visual", op: "reset" }), "visual reset");
+  for (const payload of [
+    { action: "visual", op: "color", r: -1, g: 0, b: 0 },
+    { action: "visual", op: "color", r: 0.5, g: 0, b: 0 },
+    { action: "visual", op: "color", r: 0, g: 0, b: Infinity },
+    { action: "visual", op: "tint", target: "enemy", r: 0, g: 0, b: 0 },
+    { action: "visual", op: "reset", r: 0 },
+    { action: "visual", op: "preview", r: 0, g: 0, b: 0, path: "x" },
+  ]) assert.throws(() => api.argumentsFor(payload));
+  const h = await serverFixture(t, (socket, data) => {
+    const rid = data.split("\n")[1].split(" ")[2];
+    socket.write(reply({ ok: true, visual: { protocol: 1, tinted: 1 } }, rid));
+  });
+  const result = await h.api.createTransport().edit(h.game, CAPABILITY, { action: "visual", op: "tint", target: "hero", r: 0, g: 128, b: 255 });
+  assert.equal(result.visual.tinted, 1);
+  assert.match(h.received[0], / visual tint hero 0 128 255\n/);
+});
+
+test("numeric plugin transport allows level-specific decimals and rejects command-shaped input", async (t) => {
+  const value = { action: "values", op: "set", ability: "juggernaut_healing_ward",
+    field: "healing_ward_heal_amount", level: 4, value: 12.5 };
+  const h = await serverFixture(t, (socket, bytes) => {
+    const rid = bytes.split("\n")[1].split(" ")[2];
+    socket.write(reply({ ok: true, values: { protocol: 1, enabled: true } }, rid));
+  });
+  const result = await h.api.createTransport().edit(h.game, CAPABILITY, value);
+  assert.equal(result.values.enabled, true);
+  assert.equal(h.api.argumentsFor({ ...value, value: 1e-8 }).split(" ").at(-1), "1e-8");
+  assert.equal(h.api.argumentsFor({ action: "remove_native", ability: "lina_dragon_slave", instance: 627 }), "remove_native lina_dragon_slave 627");
+  assert.throws(() => h.api.argumentsFor({ action: "remove_native", ability: "lina_dragon_slave" }));
+  assert.match(h.received[0], / values set juggernaut_healing_ward healing_ward_heal_amount 4 12\.5\n/);
+  for (const invalid of [
+    { ...value, field: "field; quit" }, { ...value, value: "12.5" }, { ...value, level: 0 },
+    { ...value, path: "identifier" }, { ...value, value: 1e40 }, { ...value, op: "reset" },
+  ]) assert.throws(() => h.api.argumentsFor(invalid));
+});

@@ -163,6 +163,36 @@
                 等待游戏读回。
               </div>
               <div class="editor-grid">
+                <section id="skill-values" class="editor-colors" aria-label="试玩技能数值" hidden>
+                  <div class="editor-subheading"><h3>试玩技能数值</h3><button id="skill-values-toggle" type="button">启用数值插件</button></div>
+                  <div class="skill-value-select">
+                    <label>技能<select id="skill-value-skill"></select></label>
+                    <label>等级<select id="skill-value-level"></select></label>
+                  </div>
+                  <div id="skill-value-fields"></div>
+                  <div id="skill-value-pages" class="skill-value-select" hidden>
+                    <button id="skill-value-previous" type="button">上一页</button>
+                    <span id="skill-value-page"></span>
+                    <button id="skill-value-next" type="button">下一页</button>
+                  </div>
+                  <p id="skill-value-feedback" class="editor-help" role="status"></p>
+                </section>
+                <section class="editor-colors" aria-label="试玩调色">
+                  <div class="editor-subheading"><h3>试玩调色</h3><span id="color-status">等待游戏</span></div>
+                  <p class="editor-help">模型染色可恢复；光效为独立颜色预览，保留原技能表现。</p>
+                  <div class="color-picker-row">
+                    <input id="color-picker" type="color" value="#5abeff" aria-label="选择颜色" />
+                    <input id="color-hex" value="#5abeff" maxlength="7" aria-label="十六进制颜色" spellcheck="false" />
+                    <select id="color-target" aria-label="模型染色范围"><option value="all">本体与饰品</option><option value="hero">英雄本体</option><option value="wearables">武器与饰品</option></select>
+                  </div>
+                  <div class="color-slider-row"><label for="color-r">R</label><input id="color-r" type="range" min="0" max="255" value="90" /><output id="color-r-value">90</output></div>
+                  <div class="color-slider-row"><label for="color-g">G</label><input id="color-g" type="range" min="0" max="255" value="190" /><output id="color-g-value">190</output></div>
+                  <div class="color-slider-row"><label for="color-b">B</label><input id="color-b" type="range" min="0" max="255" value="255" /><output id="color-b-value">255</output></div>
+                  <div class="color-buttons"><button id="color-tint" type="button">应用到模型</button><button id="color-preview" type="button">预览光效</button><button id="color-stop" type="button">停止光效</button><button id="color-reset" type="button">恢复原色</button></div>
+                  <p id="color-feedback" class="editor-help" role="status">进入官方英雄试玩后启用。</p>
+                  <div class="color-buttons"><button id="color-skill-toggle" type="button">开启技能调色</button></div>
+                  <p id="color-skill-status" class="editor-help"></p>
+                </section>
                 <section
                   class="editor-skills"
                   aria-labelledby="editor-owned-title"
@@ -172,13 +202,12 @@
                     <span id="editor-owned-count">0 项</span>
                   </div>
                   <p class="editor-help">
-                    等级与删除仅作用于本工具新增的技能。
+                    工具新增技能可升级和删除。在官方英雄试玩中也可移除原生技能。
                   </p>
                   <div id="editor-owned-list" class="editor-owned-list"></div>
                   <details id="editor-native" class="editor-native">
                     <summary>
-                      原生技能与天赋 <span id="editor-native-count">0</span
-                      ><span class="editor-readonly-label">只读</span>
+                      原生技能与天赋 <span id="editor-native-count">0</span>
                     </summary>
                     <div
                       id="editor-native-list"
@@ -400,7 +429,7 @@
               <ul class="scope-list">
                 <li><span>01</span>真实本机服务器与作弊环境</li>
                 <li><span>02</span>只修改房主合法拥有的英雄</li>
-                <li><span>03</span>原技能与天赋保留</li>
+                <li><span>03</span>试玩中可移除原生技能</li>
               </ul>
               <p class="scope-warning">
                 远端服务器开启 <code>sv_cheats</code>，不代表你拥有房主权限。

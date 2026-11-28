@@ -64,6 +64,7 @@ class Panel {
     this.enabled = true;
     this.visible = true;
     this.checked = false;
+    this.style = {};
     if (id) nodes[id] = this;
     if (parent) parent.children.push(this);
   }
@@ -400,9 +401,66 @@ assert.equal(nodes.EditorDock.BHasClass("ShowNative"), true);
 api.Close();
 assert.equal(requests.at(-1).action, "panel");
 assert.equal(requests.at(-1).mode, "close");
+revision++;
+reply({ requestId: "visual-snapshot" }, { visual: { protocol: 1, supported: true, palette: { r: 90, g: 190, b: 255 }, tinted: 0, preview: false } });
+assert.equal(nodes.ColorTint.enabled, true);
+nodes.ColorTarget.SetSelected("hero");
+api.ColorOperation("tint");
+assert.deepEqual(requests.at(-1), { action: "visual", requestId: requests.at(-1).requestId, op: "tint", r: 90, g: 190, b: 255, target: "hero" });
+assert.equal(nodes.ColorStatus.text.includes("0 个模型"), true, "click does not invent a tinted model");
+nodes.ColorR.value = 1; nodes.ColorG.value = 0; nodes.ColorB.value = 128 / 255;
+api.ColorChanged(); advance(0.1);
+assert.equal(requests.at(-1).op, "color");
+assert.equal(requests.at(-1).g, 0);
+assert.match(nodes.ColorHex.text, /^#ff0080$/);
+assert.match(xml, /id="ColorR" class="HorizontalSlider" direction="horizontal"/);
+const testedSkill = "juggernaut_blade_fury";
+const values = { protocol: 1, supported: 1, enabled: 1, byAbility: {
+  [testedSkill]: { name: testedSkill, level: 2, levels: 2, fields: [{
+    name: "blade_fury_damage", label: "每秒法术伤害", min: 0, max: 2000, sliderMax: 400, step: 1,
+    levelValues: { 1: { base: 85, value: 85 }, 2: { base: 115, value: 115 } },
+  }] },
+} };
+reply({ requestId: "values-snapshot" }, { values });
+api.ToggleValuesDrawer();
+assert.equal(nodes.EditorDock.BHasClass("ShowValues"), true);
+const fieldControls = nodes.ValueFields.children[0].children[1].children;
+fieldControls[0].value = 0.5;
+fieldControls[0].events.onvaluechanged();
+assert.equal(fieldControls[1].text, "200");
+fieldControls[1].text = "650";
+fieldControls[1].events.ontextentrysubmit();
+const valueRequest = requests.at(-1);
+assert.deepEqual(valueRequest, { action: "values", requestId: valueRequest.requestId,
+  op: "set", ability: testedSkill, field: "blade_fury_damage", level: 2, value: 650 });
+values.byAbility[testedSkill].fields[0].levelValues[2] = { base: 115, value: 650, changed: 1 };
+reply(valueRequest, { values });
+assert.equal(nodes.ValueFields.children[0].children[1].children[1].text, "650");
+values.selected = testedSkill;
+values.page = 1;
+values.pages = 2;
+reply({ requestId: "values-paged-snapshot" }, { values });
+api.ValuePage(1);
+const pageRequest = requests.at(-1);
+assert.deepEqual(pageRequest, { action: "values", requestId: pageRequest.requestId, op: "select", ability: testedSkill, page: 2 });
+values.page = 2;
+values.byAbility[testedSkill].fields[0].readonly = 1;
+reply(pageRequest, { values });
+assert.equal(nodes.ValuePageText.text, "2 / 2");
+assert.equal(nodes.ValueFields.children[0].children.length, 1, "legacy read-only snapshots still render");
+const nativeRemovalSnapshot = { ...native, removeInstance: 199 };
+reply({ requestId: "native-removal-offered" }, { skills: [nativeRemovalSnapshot] });
+let nativeRow = nodes.NativeSkills.children[0];
+nativeRow.children.find((child) => child.children[0]?.text === "移除").events.onactivate();
+nativeRow = nodes.NativeSkills.children[0];
+nativeRow.children.find((child) => child.children[0]?.text === "确认移除").events.onactivate();
+const removeNative = requests.at(-1);
+assert.deepEqual(removeNative, { action: "remove_native", requestId: removeNative.requestId, ability: native.name, instance: 199 });
+reply(removeNative, { skills: [] });
+assert.equal(nodes.NativeSkills.children.length, 0);
 assert.ok(
   requests.every((request) =>
-    ["snapshot", "catalog", "add", "level", "remove", "panel"].includes(
+    ["snapshot", "catalog", "add", "level", "remove", "remove_native", "panel", "visual", "values"].includes(
       request.action
     )
   )

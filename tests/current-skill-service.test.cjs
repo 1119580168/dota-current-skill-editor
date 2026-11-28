@@ -192,7 +192,7 @@ function allowSyntheticLaunch(fx, extraRows = []) {
   });
 }
 
-test("current editor prepares six tool files including a private capability, repeated prepare is idempotent, and explicit restore leaves originals unchanged", async (t) => {
+test("current editor prepares leased tools including color resources and a private capability, repeated prepare is idempotent, and explicit restore leaves originals unchanged", async (t) => {
   const fx = await fixture(t);
   const before = await fx.service.inspect();
   assert.equal(before.compatible, true);
@@ -220,10 +220,10 @@ test("current editor prepares six tool files including a private capability, rep
   assert.ok(record.lease.files.every((row) => row.owned && !row.restored));
   for (const row of record.lease.files)
     assert.equal(await f.hash(path.join(fx.root, row.target)), row.sha);
-  assert.equal(await fs.readFile(fx.target(4), "utf8"), indexBytes.toString());
+  assert.equal(await fs.readFile(fx.target(TARGETS.length), "utf8"), indexBytes.toString());
   const session = await fs.readFile(path.join(fx.root, SESSION_TARGET), "utf8");
   const capability = session.match(/"Capability"\s+"([a-f0-9]{64})"/)[1];
-  assert.equal(record.lease.files.length, 6);
+  assert.equal(record.lease.files.length, LEASE_TARGETS.length);
   assert.equal(
     bytes.includes(capability),
     false,

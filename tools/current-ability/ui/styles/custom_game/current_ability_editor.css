@@ -391,3 +391,34 @@
   line-height: 15px;
   margin-top: 7px;
 }
+.CurrentAbilityRoot .ColorTools { width: 100%; flow-children: down; padding: 10px; background-color: #14212a; visibility: collapse; }
+.CurrentAbilityRoot .ShowColors .ColorTools { visibility: visible; }
+.CurrentAbilityRoot .ColorPickerRow { width: 100%; flow-children: right; height: 36px; margin: 6px 0; }
+.CurrentAbilityRoot .ColorSwatch { width: 32px; height: 30px; background-color: #5abeff; border: 1px solid #879aa5; margin-right: 8px; }
+.CurrentAbilityRoot .ColorHex { width: 102px; height: 32px; font-size: 16px; color: #dcebf5; }
+.CurrentAbilityRoot .ColorTarget { width: fill-parent-flow(1); height: 32px; margin-left: 8px; }
+.CurrentAbilityRoot .ColorSliderRow { width: 100%; flow-children: right; height: 25px; }
+.CurrentAbilityRoot .ColorSliderRow Label { width: 30px; font-size: 14px; vertical-align: center; }
+.CurrentAbilityRoot .ColorSliderRow Slider { width: fill-parent-flow(1); height: 24px; margin-right: 8px; }
+.CurrentAbilityRoot .ColorSliderRow Slider #SliderTrack { width: 100%; height: 4px; vertical-align: center; background-color: #466476; border-radius: 2px; }
+.CurrentAbilityRoot .ColorSliderRow Slider #SliderTrackProgress { width: 100%; height: 4px; vertical-align: center; background-color: #83d1f4; }
+.CurrentAbilityRoot .ColorSliderRow Slider #SliderThumb { width: 10px; height: 18px; vertical-align: center; background-color: #d9f1ff; border: 1px solid #5e9abb; border-radius: 2px; }
+.CurrentAbilityRoot .ColorButtonRow { width: 100%; flow-children: right; margin: 6px 0; }
+.CurrentAbilityRoot .ColorButtonRow Button { width: fill-parent-flow(1); margin-right: 4px; padding: 6px 2px; }
+.CurrentAbilityRoot .ColorButtonRow Label { font-size: 14px; horizontal-align: center; }
+.ValuesTools {
+    width: 100%;
+    flow-children: down;
+    visibility: collapse;
+    background-color: #192526;
+    padding: 6px;
+}
+.ShowValues .ValuesTools { visibility: visible; }
+.ValueChoices { width: 100%; flow-children: right-wrap; margin-top: 3px; }
+.ValueChoices .QuietButton { margin-right: 3px; margin-bottom: 3px; }
+.ValueChoices .Chosen { background-color: #324b48; border-color: #749a8d; }
+.ValueFields, .ValueField { width: 100%; flow-children: down; }
+.ValueField { padding: 4px 0; border-bottom: 1px solid #394646; }
+.ValueInputs { width: 100%; flow-children: right; }
+.ValueInputs .HorizontalSlider { width: fill-parent-flow(1); margin-right: 4px; }
+.ValueNumber { width: 49px; height: 22px; margin-right: 4px; padding: 1px 3px; font-size: 12px; color: #e0e8dd; background-color: #111919; border: 1px solid #52645e; }

@@ -45,6 +45,160 @@ const model = {
   tone: "neutral",
 };
 const names = new Map();
+let visualState = null, colorBusy = false, colorTimer, colorDraft = { r: 90, g: 190, b: 255 }, colorQueued = false, colorEditing = false;
+let valuesState = null, valuesBusy = false, selectedValueSkill = "", selectedValueLevel = 0, valueSignature = "";
+
+async function skillValuesAction(op, ability, field, level, value) {
+  if (valuesBusy || !canEdit() || !valuesState?.supported) return;
+  const payload = { action: "values", op };
+  if (op === "set" || op === "reset") Object.assign(payload, { ability, field, level });
+  if (op === "set") payload.value = value;
+  if (op === "select") Object.assign(payload, { ability, page: level });
+  const feedback = $("skill-value-feedback");
+  const serial = runtimeSerial;
+  valuesBusy = true;
+  feedback.textContent = "等待游戏确认…";
+  renderSkillValues();
+  try {
+    const reply = await invoke(payload);
+    if (serial === runtimeSerial) feedback.textContent = reply?.error || (reply?.ok ? "技能数值已同步。" : "结果未确认，请刷新。");
+  } catch (error) {
+    if (serial === runtimeSerial) feedback.textContent = error.message;
+  } finally {
+    if (serial === runtimeSerial) { valuesBusy = false; renderSkillValues(); }
+  }
+}
+
+function skillValueField(skill, field, level, disabled) {
+  const current = array(field.levelValues)[level - 1];
+  const row = node("div", "skill-value-row");
+  if (!current) return row;
+  const statuses = { experimental: " · 结算待验证", display: " · 仅提示用", metadata: " · 仅查看", kv_only: " · 仅记录本轮数值", unavailable: " · 无法从引擎读取" };
+  row.append(node("p", "editor-help", `${field.label} · 原值 ${current.base}${statuses[field.status] || ""}`));
+  if (field.readonly) return row;
+  const layout = node("div", "skill-value-controls");
+  const slider = node("input"), entry = node("input");
+  slider.type = "range";
+  entry.type = "number";
+  entry.min = field.min;
+  slider.min = field.sliderMin ?? field.min;
+  slider.max = field.sliderMax;
+  entry.max = field.max;
+  slider.step = field.step;
+  entry.step = "any";
+  slider.value = current.value;
+  entry.value = current.value;
+  slider.disabled = entry.disabled = disabled;
+  slider.setAttribute("aria-label", field.label + "滑条");
+  entry.setAttribute("aria-label", field.label + "输入框");
+  slider.addEventListener("input", () => { entry.value = slider.value; });
+  entry.addEventListener("input", () => { if (entry.value !== "") slider.value = entry.value; });
+  const submit = () => {
+    if (entry.value === "" || !entry.checkValidity()) {
+      $("skill-value-feedback").textContent = `请输入 ${field.min} 到 ${field.max} 之间的数值。`;
+      return;
+    }
+    skillValuesAction("set", skill.name, field.name, level, entry.valueAsNumber);
+  };
+  entry.addEventListener("keydown", (event) => { if (event.key === "Enter") submit(); });
+  const apply = node("button", "editor-button", "应用"), reset = node("button", "editor-button", "还原");
+  apply.type = reset.type = "button";
+  apply.disabled = disabled;
+  reset.disabled = disabled || !current.changed;
+  apply.addEventListener("click", submit);
+  reset.addEventListener("click", () => skillValuesAction("reset", skill.name, field.name, level));
+  layout.append(slider, entry, apply, reset);
+  row.append(layout);
+  return row;
+}
+
+function renderSkillValues() {
+  const panel = $("skill-values");
+  panel.hidden = !valuesState?.supported;
+  if (panel.hidden) { valueSignature = ""; return; }
+  const skills = valuesState.byAbility || {};
+  const ids = Object.keys(skills).sort();
+  if (valuesState.selected && Object.hasOwn(skills, valuesState.selected) && valuesState.selected !== selectedValueSkill) {
+    selectedValueSkill = valuesState.selected;
+    selectedValueLevel = 0;
+  }
+  if (!Object.hasOwn(skills, selectedValueSkill)) {
+    selectedValueSkill = ids[0] || "";
+    selectedValueLevel = 0;
+  }
+  const skill = skills[selectedValueSkill];
+  if (skill && (!selectedValueLevel || selectedValueLevel > skill.levels)) selectedValueLevel = skill.level || 1;
+  const locked = valuesBusy || !canEdit();
+  const page = valuesState.page || 1, pages = valuesState.pages || 1;
+  $("skill-value-pages").hidden = pages <= 1;
+  $("skill-value-page").textContent = `${page} / ${pages}`;
+  $("skill-value-previous").disabled = locked || page <= 1;
+  $("skill-value-next").disabled = locked || page >= pages;
+  const signature = JSON.stringify([ids, skill, selectedValueLevel, page, pages, valuesState.enabled, locked]);
+  if (signature === valueSignature) return;
+  valueSignature = signature;
+  const toggle = $("skill-values-toggle");
+  toggle.textContent = valuesState.enabled ? "关闭并恢复数值" : "启用数值插件";
+  toggle.disabled = locked || (!skill && !valuesState.enabled);
+  const selector = $("skill-value-skill"), level = $("skill-value-level");
+  selector.replaceChildren(...ids.map((id) => new Option(displayName(model.skills.find((item) => item.name === id) || {name: id}), id)));
+  selector.value = selectedValueSkill;
+  level.replaceChildren(...Array.from({ length: skill?.levels || 0 }, (_, index) => new Option(String(index + 1), String(index + 1))));
+  level.value = String(selectedValueLevel);
+  selector.disabled = level.disabled = !skill || locked;
+  $("skill-value-fields").replaceChildren(...(skill ? array(skill.fields).map((field) =>
+    skillValueField(skill, field, selectedValueLevel, locked || !valuesState.enabled)) : []));
+  if (!skill) $("skill-value-feedback").textContent = "当前技能的 KV 中没有可展示的数值字段。";
+}
+const colorHex = (rgb) => "#" + [rgb.r, rgb.g, rgb.b].map((v) => v.toString(16).padStart(2, "0")).join("");
+function renderColor() {
+  const supported = canEdit() && visualState?.protocol === 1 && visualState.supported;
+  for (const id of ["color-tint", "color-preview", "color-stop", "color-reset", "color-picker", "color-hex", "color-target", "color-r", "color-g", "color-b"])
+    $(id).disabled = !supported || (colorBusy && !["color-r", "color-g", "color-b", "color-picker", "color-hex"].includes(id));
+  $("color-stop").disabled = !supported || colorBusy || !visualState?.preview;
+  $("color-status").textContent = visualState?.supported ? `${visualState.tinted || 0} 个模型 · ${visualState.loading ? "光效预载中" : "光效" + (visualState.preview ? "开启" : "关闭")}` : "仅官方试玩";
+  $("color-preview").disabled = !supported || colorBusy || visualState?.loading;
+  $("color-stop").disabled = !supported || colorBusy || (!visualState?.preview && !visualState?.loading);
+  const skills = visualState?.skillColor;
+  $("color-skill-toggle").disabled = !supported || colorBusy || !(skills?.available || skills?.enabled);
+  $("color-skill-toggle").textContent = skills?.enabled ? "关闭技能调色" : "开启技能调色";
+  $("color-skill-status").textContent = !visualState?.supported ? "仅官方英雄试玩"
+    : !skills?.pack ? "未准备 OMG15 技能粒子资源"
+    : !skills.available ? "当前英雄没有支持调色的技能"
+    : skills.enabled && skills.warmup !== "ready" ? "正在预载技能粒子…" : skills.names || "施放技能查看颜色";
+  if (!colorEditing && visualState?.palette && !colorBusy) setColorDraft(visualState.palette, false);
+}
+function setColorDraft(rgb, send = true) {
+  if ([rgb.r, rgb.g, rgb.b].some((v) => !Number.isInteger(v) || v < 0 || v > 255)) return;
+  colorDraft = { ...rgb };
+  $("color-picker").value = colorHex(rgb);
+  $("color-hex").value = colorHex(rgb);
+  for (const key of ["r", "g", "b"]) { $("color-" + key).value = rgb[key]; $("color-" + key + "-value").value = rgb[key]; }
+  if (send && visualState?.supported) {
+    colorEditing = true; colorQueued = true;
+    clearTimeout(colorTimer);
+    colorTimer = setTimeout(() => colorOperation("color"), 80);
+  }
+}
+async function colorOperation(op) {
+  if (colorBusy) { if (op === "color") colorQueued = true; return; }
+  if (!canEdit() || !visualState?.supported) return;
+  colorQueued = false; colorBusy = true;
+  const serial = runtimeSerial;
+  const payload = { action: "visual", op };
+  if (["tint", "color", "preview"].includes(op)) Object.assign(payload, colorDraft);
+  if (op === "tint") payload.target = $("color-target").value;
+  renderColor();
+  try {
+    const result = await invoke(payload);
+    if (serial === runtimeSerial) $("color-feedback").textContent = result?.error || (result?.ok ? "颜色已由游戏确认。" : "没有收到调色确认。");
+  } catch (error) { if (serial === runtimeSerial) $("color-feedback").textContent = error.message; }
+  finally {
+    colorBusy = false;
+    if (serial === runtimeSerial && colorQueued) colorTimer = setTimeout(() => colorOperation("color"), 80);
+    else { colorEditing = false; renderColor(); }
+  }
+}
 const retiredEpochs = new Set();
 let composing = false,
   searchTimer,
@@ -203,6 +357,7 @@ function levelButton(label, title, action, skill, level) {
   button.addEventListener("click", () => mutate(action, skill.name, level));
   return button;
 }
+let nativeRemoval = null;
 function renderSkills() {
   const added = model.skills.filter(owned),
     native = model.skills.filter((skill) => !owned(skill));
@@ -237,14 +392,31 @@ function renderSkills() {
     ...native.map((skill) => {
       const row = node("div", "editor-skill-row");
       row.dataset.nativeSkill = skill.name;
-      row.append(
-        skillCopy(skill),
-        node(
-          "span",
-          "editor-native-level",
-          `等级 ${skill.level} / ${skill.maxLevel}`,
-        ),
-      );
+      const controls = node("div", "editor-level-controls");
+      controls.append(node("span", "editor-native-level", `等级 ${skill.level} / ${skill.maxLevel}`));
+      const instance = Number(skill.removeInstance);
+      if (Number.isInteger(instance) && instance > 0) {
+        const confirming = nativeRemoval === instance;
+        const remove = node("button", "editor-button editor-remove", confirming ? "确认移除" : "移除");
+        remove.type = "button";
+        remove.dataset.editorMutation = "remove_native";
+        remove.dataset.ability = skill.name;
+        remove.disabled = !canEdit();
+        remove.setAttribute("aria-label", (confirming ? "确认移除 " : "移除原生技能 ") + displayName(skill));
+        remove.addEventListener("click", () => {
+          if (!canEdit()) return;
+          if (nativeRemoval !== instance) {
+            nativeRemoval = instance;
+            message("再次点击确认移除。重新进入试玩可恢复。", "pending");
+            renderSkills();
+            return;
+          }
+          nativeRemoval = null;
+          mutate("remove_native", skill.name, instance);
+        });
+        controls.append(remove);
+      }
+      row.append(skillCopy(skill), controls);
       return row;
     }),
   );
@@ -325,6 +497,7 @@ function renderSelection() {
   renderControls();
 }
 function renderControls() {
+  renderSkillValues();
   const readable = canRead(),
     editing = canEdit();
   const status = !model.ownedRunning
@@ -354,8 +527,10 @@ function renderControls() {
   $("editor-access").textContent = !readable
     ? "连接已中断 · 保留上次读回"
     : !model.editable
-      ? "原技能只读 · 等待本机房主与作弊环境"
-      : "原技能只读 · 工具新增可编辑";
+      ? "等待本机房主与作弊环境"
+      : model.skills.some((skill) => skill.removeInstance)
+        ? "原生技能可移除 · 工具新增可升级和删除"
+        : "工具新增可升级和删除";
   $("editor-query").disabled = !readable;
   $("editor-category").disabled = !readable;
   $("editor-search-clear").hidden = !$("editor-query").value;
@@ -399,6 +574,10 @@ function renderControls() {
     const skill = model.skills.find(
       (row) => row.name === button.dataset.ability,
     );
+    if (button.dataset.editorMutation === "remove_native") {
+      button.disabled = !editing || !skill || !(Number(skill.removeInstance) > 0);
+      return;
+    }
     const direction = button.textContent === "−" ? -1 : 1;
     button.disabled =
       !editing ||
@@ -410,6 +589,7 @@ function renderControls() {
             Math.min(100, integer(skill.maxLevel))));
   });
   renderPanel();
+  renderColor();
 }
 function applyState(input) {
   const state = input?.state || input;
@@ -476,12 +656,15 @@ function applyEditor(input) {
     if (!validSnapshot) return false;
     if (model.runtimeEpoch) retiredEpochs.add(model.runtimeEpoch);
     model.runtimeEpoch = epoch;
+    visualState = null; colorQueued = false; colorEditing = false; clearTimeout(colorTimer);
+    valuesState = null; valuesBusy = false; selectedValueSkill = ""; selectedValueLevel = 0; valueSignature = "";
     runtimeSerial++;
     catalogSerial++;
     clearTimeout(requestTimer);
     model.revision = -1;
     model.hero = null;
     model.skills = [];
+    nativeRemoval = null;
     model.selection = null;
     model.pending = null;
     model.panel = panelState(null);
@@ -497,6 +680,8 @@ function applyEditor(input) {
   const revision = integer(response.revision, -1);
   if (revision >= 0 && revision < model.revision) return false;
   if (revision >= 0) model.revision = revision;
+  visualState = response.visual?.protocol === 1 ? response.visual : null;
+  valuesState = response.values?.protocol === 1 ? response.values : null;
   const previousPanel = model.panel;
   model.panel = panelState(response.panel);
   const previousPending = model.pending;
@@ -663,7 +848,9 @@ async function requestCatalog() {
 async function mutate(action, ability, level) {
   if (!canEdit() || !abilityID(ability)) return;
   const skill = model.skills.find((item) => item.name === ability);
-  if (action !== "add" && (!skill || !owned(skill))) return;
+  if (action === "remove_native") {
+    if (!skill || Number(skill.removeInstance) !== level) return;
+  } else if (action !== "add" && (!skill || !owned(skill))) return;
   if (
     action === "add" &&
     (skill ||
@@ -674,6 +861,7 @@ async function mutate(action, ability, level) {
   const payload = { action, ability };
   const serial = runtimeSerial;
   if (action === "level") payload.level = level;
+  if (action === "remove_native") payload.instance = level;
   if (action === "add") {
     payload.level = integer(model.selection.maxLevel) === 0 ? 0 : 1;
     payload.allowRisk =
@@ -697,7 +885,7 @@ async function mutate(action, ability, level) {
     else if (!bool(response.ok))
       message(response.error || "游戏拒绝此操作，以上保留实际读回。", "error");
     else if (!response.pending)
-      message("游戏已确认操作并返回当前技能。", "success");
+      message(action === "remove_native" ? (response.error || "原生技能已移除。") : "游戏已确认操作并返回当前技能。", "success");
   } catch (error) {
     if (serial === runtimeSerial) message(error.message, "error");
   } finally {
@@ -809,6 +997,29 @@ $("editor-next").addEventListener("click", () => {
   }
 });
 $("editor-risk").addEventListener("change", renderControls);
+for (const op of ["tint", "preview", "stop", "reset"]) $("color-" + op).addEventListener("click", () => colorOperation(op));
+$("color-skill-toggle").addEventListener("click", () => colorOperation(visualState?.skillColor?.enabled ? "skills_off" : "skills_on"));
+$("skill-values-toggle").addEventListener("click", () => skillValuesAction(valuesState?.enabled ? "off" : "on"));
+$("skill-value-skill").addEventListener("change", (event) => {
+  if (valuesState?.selected && event.target.value !== selectedValueSkill) {
+    skillValuesAction("select", event.target.value, undefined, 1);
+    return;
+  }
+  selectedValueSkill = event.target.value;
+  selectedValueLevel = 0;
+  renderSkillValues();
+});
+$("skill-value-level").addEventListener("change", (event) => {
+  selectedValueLevel = Number(event.target.value);
+  renderSkillValues();
+});
+$("skill-value-previous").addEventListener("click", () => skillValuesAction("select", selectedValueSkill, undefined, valuesState.page - 1));
+$("skill-value-next").addEventListener("click", () => skillValuesAction("select", selectedValueSkill, undefined, valuesState.page + 1));
+for (const key of ["r", "g", "b"]) $("color-" + key).addEventListener("input", () => setColorDraft({ ...colorDraft, [key]: Number($("color-" + key).value) }));
+for (const id of ["color-picker", "color-hex"]) $(id).addEventListener("input", () => {
+  const value = $(id).value;
+  if (/^#[a-fA-F0-9]{6}$/.test(value)) setColorDraft({ r: parseInt(value.slice(1, 3), 16), g: parseInt(value.slice(3, 5), 16), b: parseInt(value.slice(5, 7), 16) });
+});
 $("editor-add").addEventListener("click", () => {
   if (model.selection) mutate("add", model.selection.name);
 });
@@ -822,6 +1033,7 @@ if (bridge?.onState && bridge?.onEditor && bridge?.invoke) {
 } else message("本地编辑桥不可用，请从桌面工具打开。", "error");
 renderControls();
 window.addEventListener("beforeunload", () => {
+  clearTimeout(colorTimer);
   clearTimeout(searchTimer);
   clearTimeout(requestTimer);
   unstate?.();

@@ -141,3 +141,15 @@ test("onEditor and onState expose only payload data and independently unsubscrib
   assert.equal(listeners.get("current-skills:state").size, 0);
   assert.throws(() => api.onEditor(null), /回调/);
 });
+test("preload carries only fixed demo visual operations and bounded RGB", async () => {
+  const { api, calls } = fixture();
+  await api.invoke("edit", { action: "visual", op: "tint", target: "wearables", r: 0, g: 128, b: 255 });
+  assert.deepEqual(calls.at(-1), ["current-skills:invoke", "edit", { action: "visual", op: "tint", target: "wearables", r: 0, g: 128, b: 255 }]);
+  await api.invoke("edit", { action: "visual", op: "reset" });
+  for (const payload of [
+    { action: "visual", op: "color", r: NaN, g: 0, b: 0 },
+    { action: "visual", op: "color", r: 1, g: 0, b: 256 },
+    { action: "visual", op: "preview", r: 0, g: 0, b: 0, code: "x" },
+    { action: "visual", op: "reset", target: "all" },
+  ]) await assert.rejects(api.invoke("edit", payload));
+});

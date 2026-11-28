@@ -27,7 +27,8 @@ app.whenReady().then(async()=>{
   h.publish=state=>{Object.assign(h.state,state);win.webContents.send('current-skills:state',{...h.state})};
   h.push=extra=>win.webContents.send('current-skills:editor',editor(extra));
   h.releaseSlow=()=>{for(const row of h.slow.splice(0))row.resolve({ok:true,state:{...h.state},editor:editor({catalog:catalog(row.payload)})})};
-  h.complete=(ok=true)=>{const held=h.held.shift();if(!held)throw Error('no held request');const p=held.payload;if(ok){if(p.action==='add')h.skills.push({name:p.ability,localizedName:items.find(x=>x.name===p.ability).localizedName,index:12,level:p.level,maxLevel:4,active:1,hidden:0,owned:1,readonly:0});if(p.action==='level')h.skills.find(x=>x.name===p.ability).level=p.level;if(p.action==='remove')h.skills=h.skills.filter(x=>x.name!==p.ability);if(p.action==='panel')h.panel={...h.panel,requested:p.mode==='open',ready:false};h.revision++}held.resolve({ok,state:{...h.state},editor:editor({ok,error:ok?'':'原技能状态变化，服务拒绝此操作。'})})};
+  h.completeValues=(values,revision)=>{const held=h.held.shift();if(held?.payload.action!=='values')throw Error('no held numeric request');held.resolve({ok:true,state:{...h.state},editor:editor({revision,values,error:'已应用。重新施放查看效果。'})})};
+  h.complete=(ok=true)=>{const held=h.held.shift();if(!held)throw Error('no held request');const p=held.payload;if(ok){if(p.action==='add')h.skills.push({name:p.ability,localizedName:items.find(x=>x.name===p.ability).localizedName,index:12,level:p.level,maxLevel:4,active:1,hidden:0,owned:1,readonly:0});if(p.action==='level')h.skills.find(x=>x.name===p.ability).level=p.level;if(p.action==='remove'||p.action==='remove_native')h.skills=h.skills.filter(x=>x.name!==p.ability);if(p.action==='panel')h.panel={...h.panel,requested:p.mode==='open',ready:false};h.revision++}held.resolve({ok,state:{...h.state},editor:editor({ok,error:ok?'':'原技能状态变化，服务拒绝此操作。'})})};
   ipcMain.__currentEditorUI=h;
   ipcMain.handle('current-skills:invoke',(_event,action,p={})=>{
     h.calls.push({action,payload:p});
@@ -1015,6 +1016,54 @@ app.whenReady().then(async()=>{
     await page.locator("#editor-native").evaluate((el) => {
       el.open = false;
     });
+    await run({ method: "push", args: [{ revision: 30, visual: { protocol: 1, supported: true, palette: { r: 90, g: 190, b: 255 }, tinted: 0, preview: false, loading: false } }] });
+    await page.waitForFunction(() => !document.querySelector("#color-tint").disabled);
+    await page.locator("#color-tint").click();
+    await page.waitForFunction(() => document.querySelector("#color-tint").disabled);
+    const colorCall = (await calls()).at(-1);
+    assert.deepEqual(colorCall.payload, { action: "visual", op: "tint", target: "all", r: 90, g: 190, b: 255 });
+    assert.match(await page.locator("#color-status").innerText(), /0 个模型/);
+    await run({ method: "complete", args: [true] });
+    const valueSkill = "lina_dragon_slave";
+    const values = { protocol: 1, supported: true, enabled: true, byAbility: {
+      [valueSkill]: { name: valueSkill, level: 1, levels: 2, fields: [{
+        name: "dragon_slave_damage", label: "技能伤害", min: 0, max: 2000, step: 1, sliderMax: 400,
+        levelValues: [{ base: 85, value: 85 }, { base: 160, value: 160 }],
+      }] },
+    } };
+    await run({ method: "push", args: [{ revision: 31, values }] });
+    await page.locator("#skill-value-level").selectOption("2");
+    const slider = page.getByRole("slider", { name: "技能伤害滑条" });
+    const valueInput = page.getByRole("spinbutton", { name: "技能伤害输入框" });
+    await slider.fill("200");
+    assert.equal(await valueInput.inputValue(), "200");
+    await valueInput.fill("650");
+    assert.equal(await slider.inputValue(), "400");
+    await valueInput.press("Enter");
+    assert.deepEqual((await calls()).at(-1).payload, {
+      action: "values", op: "set", ability: valueSkill, field: "dragon_slave_damage", level: 2, value: 650,
+    });
+    values.byAbility[valueSkill].fields[0].levelValues[1] = { base: 160, value: 650, changed: true };
+    await run({ method: "completeValues", args: [values, 32] });
+    await page.waitForFunction(() => document.querySelector("#skill-value-fields input[type=number]")?.value === "650");
+    assert.match(await page.locator("#skill-value-feedback").innerText(), /已应用/);
+    await page.locator("#skill-values").screenshot({ path: path.join(out, "current-skill-values-panel.png") });
+    await app.evaluate(({ ipcMain }) => {
+      const h = ipcMain.__currentEditorUI;
+      h.revision = 33;
+      h.skills.find(skill => skill.name === "lina_dragon_slave").removeInstance = 275;
+      h.push();
+    });
+    await page.locator("#editor-native").evaluate((section) => { section.open = true; });
+    const nativeRemove = page.locator('[data-editor-mutation="remove_native"]');
+    await nativeRemove.click();
+    assert.equal(await nativeRemove.innerText(), "确认移除");
+    await nativeRemove.click();
+    assert.deepEqual((await calls()).at(-1).payload, {
+      action: "remove_native", ability: "lina_dragon_slave", instance: 275,
+    });
+    await run({ method: "complete", args: [true] });
+    await nativeRemove.waitFor({ state: "detached" });
     for (const width of [1160, 850]) {
       await page.setViewportSize({ width, height: 920 });
       await page.evaluate(() => window.scrollTo(0, 0));

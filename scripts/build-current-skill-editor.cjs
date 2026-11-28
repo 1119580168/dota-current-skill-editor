@@ -13,17 +13,16 @@ const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 async function main() {
   const argument = process.argv[2] || process.env.CHRONICLE_CURRENT_CLIENT;
   if (!argument || !path.isAbsolute(argument))
-    throw Error("Supply an absolute local build 6944 client folder.");
+    throw Error("Supply an absolute local Dota client folder.");
   const client = path.resolve(argument);
   await noLinks(client);
   const infFile = inside(client, "game/dota/steam.inf");
   await noLinks(infFile);
   const inf = await fs.readFile(infFile, "utf8");
-  if (
-    !/^ClientVersion=6944\s*$/m.test(inf) ||
-    !/^ServerVersion=6944\s*$/m.test(inf)
-  )
-    throw Error("Requires matching current-client/server build 6944 tools.");
+  const clientBuild = Number(inf.match(/^ClientVersion=(\d+)\s*$/m)?.[1]);
+  const serverBuild = Number(inf.match(/^ServerVersion=(\d+)\s*$/m)?.[1]);
+  if (!Number.isSafeInteger(clientBuild) || clientBuild <= 0 || clientBuild !== serverBuild)
+    throw Error("Requires matching local client/server compiler tools.");
   const compiler = inside(client, "game/bin/win64/resourcecompiler.exe");
   const compilerDll = inside(client, "game/bin/win64/resourcecompiler.dll");
   for (const file of [compiler, compilerDll]) {
@@ -126,6 +125,37 @@ async function main() {
     });
     console.log(`Compiled ${path.basename(relative)} (${bytes.length} bytes)`);
   }
+  const particleRelative = "particles/chronicle/current_color_preview.vpcf";
+  const particleSource = inside(PROJECT, "tools/current-ability/particles/current_color_preview.vpcf");
+  const particleStage = inside(build, "content/dota/" + particleRelative);
+  await noLinks(particleSource);
+  await noLinks(particleStage);
+  await fs.mkdir(path.dirname(particleStage), { recursive: true });
+  await fs.copyFile(particleSource, particleStage);
+  const particleResult = spawnSync(compiler, ["-nop4", "-f", "-game", game,
+    "-contentroot", inside(build, "content"), "-outroot", inside(build, "game"), "-i", particleStage],
+    { cwd: path.dirname(compiler), encoding: "utf8", timeout: 30000, maxBuffer: 8 * 1024 ** 2, windowsHide: true });
+  if (particleResult.error || particleResult.status !== 0)
+    throw Error(particleResult.error?.message || particleResult.stdout + particleResult.stderr);
+  const particleCompiled = inside(build, "game/dota/" + particleRelative + "_c");
+  await noLinks(particleCompiled);
+  const particleBytes = await fs.readFile(particleCompiled);
+  if (particleBytes.length < 16 || particleBytes.readUInt16LE(4) !== 12) throw Error("Invalid compiled preview particle");
+  const particleOutput = inside(payload, particleRelative + "_c");
+  await noLinks(particleOutput);
+  await fs.mkdir(path.dirname(particleOutput), { recursive: true });
+  await fs.writeFile(particleOutput, particleBytes);
+  files.push({ source: particleRelative + "_c", target: "game/dota/" + particleRelative + "_c", sha256: hash(particleBytes) });
+  for (const hook of ["current_color_precache_v1.lua", "modifier_current_skill_color_listener.lua", "current_skill_values_v1.lua", "modifier_current_skill_values.lua"]) {
+    const hookSource = inside(PROJECT, "tools/current-ability/" + hook);
+    await noLinks(hookSource);
+    const hookBytes = await fs.readFile(hookSource);
+    const hookOutput = inside(payload, hook);
+    await noLinks(hookOutput);
+    await fs.writeFile(hookOutput, hookBytes);
+    files.push({ source: hook, target: "game/dota/scripts/vscripts/" + hook, sha256: hash(hookBytes) });
+  }
+  console.log("Compiled original color preview particle (" + particleBytes.length + " bytes)");
   await fs.mkdir(payload, { recursive: true });
   const outputLua = inside(payload, lua);
   await noLinks(outputLua);
@@ -143,6 +173,7 @@ async function main() {
       {
         schema: 1,
         clientBuild: BUILD,
+        compilerBuild: clientBuild,
         files: files.sort((a, b) => a.target.localeCompare(b.target)),
       },
       null,

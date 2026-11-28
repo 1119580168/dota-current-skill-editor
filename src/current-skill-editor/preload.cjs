@@ -10,7 +10,7 @@ const actions = new Set([
   "edit",
 ]);
 const modes = new Set(["menu", "demo", "match"]);
-const edits = new Set(["snapshot", "catalog", "add", "level", "remove", "panel"]);
+const edits = new Set(["snapshot", "catalog", "add", "level", "remove", "remove_native", "panel", "visual", "values"]);
 const categories = new Set([
   "default",
   "all",
@@ -27,6 +27,48 @@ const integer = (value, min, max) =>
 function editorInput(payload) {
   if (!edits.has(payload.action)) throw Error("未知的技能操作");
   const input = { action: payload.action };
+  if (payload.action === "values") {
+    const { op, ability, field, level, value, page } = payload;
+    const keys = ["action", "op"];
+    if (op === "set" || op === "reset") {
+      keys.push("ability", "field", "level");
+      if (typeof ability !== "string" || !/^[a-z][a-z0-9_]{0,127}$/.test(ability)
+          || typeof field !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(field)
+          || !integer(level, 1, 16)) throw Error("技能数值字段无效");
+      Object.assign(input, { ability, field, level });
+    } else if (op === "select") {
+      keys.push("ability", "page");
+      if (typeof ability !== "string" || !/^[a-z][a-z0-9_]{0,127}$/.test(ability) || !integer(page, 1, 1000))
+        throw Error("技能数值选项无效");
+      Object.assign(input, { ability, page });
+    } else if (op !== "on" && op !== "off") throw Error("技能数值操作无效");
+    if (op === "set") {
+      keys.push("value");
+      if (!Number.isFinite(value) || Math.abs(value) > 3.402823466e38)
+        throw Error("技能数值无效");
+      input.value = value;
+    }
+    if (Object.keys(payload).some((key) => !keys.includes(key))) throw Error("技能数值参数字段无效");
+    input.op = op;
+  }
+  if (payload.action === "visual") {
+    if (!["tint", "color", "preview", "stop", "reset", "skills_on", "skills_off"].includes(payload.op)) throw Error("调色操作无效");
+    input.op = payload.op;
+    const keys = ["action", "op"];
+    if (["tint", "color", "preview"].includes(input.op)) {
+      keys.push("r", "g", "b");
+      for (const key of ["r", "g", "b"]) {
+        if (!integer(payload[key], 0, 255)) throw Error("RGB 必须是 0–255 的整数");
+        input[key] = payload[key];
+      }
+    }
+    if (input.op === "tint") {
+      keys.push("target");
+      if (!["hero", "wearables", "all"].includes(payload.target)) throw Error("模型范围无效");
+      input.target = payload.target;
+    }
+    if (Object.keys(payload).some((key) => !keys.includes(key))) throw Error("调色参数字段无效");
+  }
   if (payload.action === "panel") {
     if (!["open", "close"].includes(payload.mode)) throw Error("面板模式无效");
     input.mode = payload.mode;
@@ -55,13 +97,19 @@ function editorInput(payload) {
       input.pageSize = 5;
     }
   }
-  if (["add", "level", "remove"].includes(payload.action)) {
+  if (["add", "level", "remove", "remove_native"].includes(payload.action)) {
     if (
       typeof payload.ability !== "string" ||
       !/^[a-z][a-z0-9_]{0,127}$/.test(payload.ability)
     )
       throw Error("技能名称无效");
     input.ability = payload.ability;
+  }
+  if (payload.action === "remove_native") {
+    if (!integer(payload.instance, 1, 2147483647) ||
+        Object.keys(payload).some((key) => !["action", "ability", "instance"].includes(key)))
+      throw Error("原生技能实例无效");
+    input.instance = payload.instance;
   }
   if (
     payload.action === "level" ||
