@@ -9,7 +9,6 @@ const TARGET = "game/dota/scripts/npc/current_skill_localization_v1.txt";
 const MAX_SOURCE = 8 * 1024 ** 2;
 const MAX_OUTPUT = 2 * 1024 ** 2;
 const MAX_NAMES = 20000;
-const MAX_HERO_FILES = 129;
 const MAX_TOTAL_SOURCE = 64 * 1024 ** 2;
 const NAME = /^[a-z0-9_]{1,160}$/;
 const LOCALIZATIONS = Object.freeze([
@@ -32,8 +31,6 @@ const allowed = (name) => ALLOWED_ENTRIES.has(name) || HERO_SOURCE.test(name);
 async function readEntries(root, wanted) {
   for (const name of wanted)
     if (!allowed(name)) throw Error("技能名称资源超出白名单");
-  if (wanted.size > MAX_HERO_FILES + ALLOWED_ENTRIES.size)
-    throw Error("技能名称资源文件数量过多");
   return readArchive(inside(root, "game/dota/pak01_dir.vpk"), wanted, {
     fileLimit: MAX_SOURCE,
     totalLimit: MAX_TOTAL_SOURCE,
@@ -184,8 +181,6 @@ function definitionIds(bytes, { heroes = false, allowBases = false } = {}) {
         throw Error("原版英雄包含路径超出固定 heroes 白名单");
       if (bases.has(file.value)) throw Error("原版英雄包含路径重复");
       bases.add(file.value);
-      if (bases.size > MAX_HERO_FILES)
-        throw Error("原版英雄包含文件数量超过 129");
       continue;
     }
     const rootName = heroes ? "DOTAHeroes" : "DOTAAbilities";

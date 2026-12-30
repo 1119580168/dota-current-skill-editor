@@ -231,16 +231,21 @@ test("hero #base duplicate is rejected before reading additional resources", asy
   await assert.rejects(generate(root), /路径重复/);
 });
 
-test("hero #base count is bounded to the verified 129 filenames", async (t) => {
+test("large hero lists include skills from the last VPK entry", async (t) => {
   const rows = sources();
+  const includes = [];
+  for (let i = 0; i < 150; i++) {
+    const name = "heroes/npc_dota_hero_extra_" + i + ".txt";
+    includes.push('#base "' + name + '"');
+    rows.push(["scripts/npc/" + name, utf8('"DOTAHeroes" {}')]);
+  }
+  includes.push('#base "heroes/npc_dota_hero_synthetic.txt"');
   rows.find((row) => row[0] === heroRoot)[1] = utf8(
-    Array.from(
-      { length: 130 },
-      (_, index) => `#base "heroes/npc_dota_hero_synthetic_${index}.txt"`,
-    ).join("\n") + '\n"DOTAHeroes" {}',
+    includes.join("\n") + '\n"DOTAHeroes" {}',
   );
   const root = await fixture(t, { rows });
-  await assert.rejects(generate(root), /超过 129/);
+  const output = (await generate(root)).toString();
+  assert.match(output, /"synthetic_skill" "Synthetic Storm/);
 });
 
 test("included hero cannot recursively include even another matching hero filename", async (t) => {
